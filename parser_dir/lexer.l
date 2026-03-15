@@ -1,52 +1,6 @@
 %{
-#define T_eof       0
-
-#define T_and       1001
-#define T_array     1002
-#define T_begin     1003
-#define T_boolean   1004
-#define T_char      1005
-#define T_dispose   1006
-#define T_div       1007
-#define T_do        1008
-#define T_else      1009
-#define T_end       1010
-#define T_false     1011
-#define T_forward   1012
-#define T_function  1013
-#define T_goto      1014
-#define T_if        1015
-#define T_integer   1016
-#define T_label     1017
-#define T_mod       1018
-#define T_new       1019
-#define T_nil       1020
-#define T_not       1021
-#define T_of        1022
-#define T_or        1023
-#define T_procedure 1024
-#define T_program   1025
-#define T_real      1026
-#define T_result    1027
-#define T_return    1028
-#define T_then      1029
-#define T_true      1030
-#define T_var       1031
-#define T_while     1032
-
-#define T_id        1033
-#define T_d_const   1034
-#define T_c_const   1035
-#define T_r_const   1036
-#define T_s_const   1037
-
-#define T_neq       1038
-#define T_ge        1039
-#define T_le        1040
-#define T_assign    1041
-
-void ERROR (const char msg[]);
-
+#include "lexer.hpp"
+#include "parser.hpp"
 %}
 
 %option noyywrap
@@ -123,9 +77,4 @@ L [A-Za-z]
 .                   { fprintf(stderr, "\033[91mIllegal character %c at line %d\033[0m\n", yytext[0], yylineno); exit(1);}
 
 %%
-
-void ERROR (const char msg[]) {
-    fprintf(stderr, "ERROR on line %d, %s\n", yylineno, msg);
-    exit(1);
-}
 

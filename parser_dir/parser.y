@@ -1,5 +1,7 @@
 %{
-include <cstdio>
+#include <cstdio>
+#include "lexer.hpp"
+#include "parser.hpp"
 %}
 
 %token T_and       "and"
@@ -53,6 +55,7 @@ include <cstdio>
 %right UPLUS UMINUS
 %left '^'
 %right '@'
+%left '[' ']'
 
 %expect 1
 
@@ -120,12 +123,12 @@ block :
 
 stmt_list :
   /* nothing */
-| stmt_list ';' stmt
+| stmt_list ';' stmt_notempty
 ;
 
 stmt :
   /* nothing */
-| l_value ":=" expr
+| expr ":=" expr
 | block
 | call
 | "if" expr "then" stmt "else" stmt
@@ -134,11 +137,26 @@ stmt :
 | T_id ':' stmt
 | "goto" T_id
 | "return"
-| "new" '[' expr ']' l_value
-| "new" l_value
-| "dispose" '[' ']' l_value
-| "dispose" l_value
+| "new" '[' expr ']' expr
+| "new" expr
+| "dispose" '[' ']' expr
+| "dispose" expr
 ;
+
+stmt_notempty :
+  expr ":=" expr
+| block
+| call
+| "if" expr "then" stmt "else" stmt
+| "if" expr "then" stmt
+| "while" expr "do" stmt
+| T_id ':' stmt
+| "goto" T_id
+| "return"
+| "new" '[' expr ']' expr
+| "new" expr
+| "dispose" '[' ']' expr
+| "dispose" expr
 
 expr_list:
   /* nothing */
@@ -146,29 +164,20 @@ expr_list:
 ;
 
 expr:
-  l_value
-| r_value
-;
-
-l_value :
   T_id
 | "result"
 | T_s_const
-| l_value '[' expr ']'
+| expr '[' expr ']'
 | expr '^'
-| '(' l_value ')'
-;
-
-r_value :
-  T_d_const
+| '(' expr ')'
+|  T_d_const
 | "true"
 | "false"
 | T_r_const
 | T_c_const
-| '(' r_value ')'
 | "nil"
 | call
-| '@' l_value
+| '@' expr
 | "not" expr
 | '+' expr      %prec UPLUS
 | '-' expr      %prec UMINUS
@@ -194,6 +203,11 @@ call :
 ;
 
 %%
+
+void yyerror(const char *msg)  {
+    fprintf(stderr, "\033[91mError: %s at line %d\033[0m\n", msg, yylineno);
+    exit(1);
+}
 
 int main() {
     int result = yyparse();
