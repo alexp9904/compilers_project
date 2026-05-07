@@ -1,7 +1,7 @@
 %{
 #include <cstdio>
 #include "lexer.hpp"
-#include "parser.hpp"
+#include "ast.hpp"
 %}
 
 %token T_and       "and"
@@ -48,23 +48,32 @@
 %token T_le        "<="
 %token<op> T_assign    ":="
 
-%nonassoc<op> '=' '<' '>' T_neq T_le T_ge 
-%left<op> '+' '-' "or"
-%left<op> '*' '/' "div" "mod" "and"
-%right<op> "not"
-%right<op> UPLUS UMINUS
-%left<op> '^'
-%right<op> '@'
-%left<op> '[' ']'
+%nonassoc '=' '<' '>' T_neq T_le T_ge 
+%left '+' '-' "or"
+%left '*' '/' "div" "mod" "and"
+%right "not"
+%right UPLUS UMINUS
+%left '^'
+%right '@'
+%left '[' ']'
 
-%type<program> program
-%type<block> block
-%type<local> local
-%type<header> header
-%type<formal> formal
-%type<stmt> stmt
-%type<expr> expr
-%type<type> type
+%type<program>      program
+%type<body>         body
+%type<block>        block
+%type<local>        local
+%type<local_list>   local_list
+%type<header>       header
+%type<formal>       formal
+%type<formal_list>  formal_list
+%type<stmt>         stmt
+%type<stmt>         stmt_notempty
+%type<stmt_list>    stmt_list
+%type<expr>         expr
+%type<expr_list>    expr_list
+%type<type>         type
+%type<var_list>     var_list
+%type<id_list>      id_list
+%type<call>         call
 
 %union {
 
@@ -76,16 +85,22 @@
 
     //structure
     Program *program;
+    Body *body;
     Block *block;
     Local *local;
+    Local_list *local_list;
     Header *header;
     Formal *formal;
+    Formal_list *formal_list;
     Stmt *stmt;
+    Stmt_list *stmt_list;
     Expr *expr;
+    Expr_list *expr_list;
     Type *type;
+    Var_list *var_list;
+    Id_list *id_list;
+    Call *call;
 
-    //operators
-    char *op;
 }
 
 %expect 1
@@ -97,7 +112,7 @@ program :
 ;
 
 body :
-  local_list block                  { $$ = new Block($1, $2); }
+  local_list block                  { $$ = new Body($1, $2); }
 ;
 
 local_list:
@@ -106,36 +121,36 @@ local_list:
 ;
 
 var_list :
-  T_id id_list ':' type ';'                             { $$ = new Var_list(); $2->append($1); $$->append($2, $4); }
-| var_list T_id id_list ':' type ';'                    { $3->append($2); $1->append($3, $5); $$ = $1; }
+  id_list ':' type ';'                             { $$ = new Var_list($1, $3); }
+| var_list id_list ':' type ';'                    { $1->append($2, $4); $$ = $1; }
 ;
 
 local :
-  "var" var_list                    { $$ = $2; }
-| "label" T_id id_list ';'          { $3->append($2); $$ = new Label($3); }
-| header ';' body ';'               { $$ = new Header($1, $3); }
+  "var" var_list                    { $$ = new VarDec($2); }
+| "label" id_list ';'               { $$ = new Label($2); }
+| header ';' body ';'               { $$ = new FuncDef($1, $3); }
 | "forward" header ';'              { $$ = new Forward($2); }
 ;
 
 header :
-  "procedure" T_id '(' formal formal_list ')'           { $5->append($4); $$ = new Proc($2, $5); }
+  "procedure" T_id '(' formal_list ')'                  { $$ = new Proc($2, $4); }
 | "procedure" T_id '(' ')'                              { $$ = new Proc($2); }
-| "function" T_id '(' formal formal_list ')' ':' type   { $5->append($4); $$ = new Func($2, $5, $8); }
+| "function" T_id '(' formal_list ')' ':' type          { $$ = new Func($2, $4, $7); }
 | "function" T_id '(' ')' ':' type                      { $$ = new Func($2, $6); }
 ;
 
 formal_list :
-  /* nothing */                     { $$ = new Formal_list(); }
+  formal                            { $$ = new Formal_list($1); }
 | formal_list ';' formal            { $1->append($3); $$ = $1; }
 ;
 
 formal :
-  "var" T_id id_list ':' type       { $3->append($2); $$ = new Formal(true, $3, $5); }
-| T_id id_list ':' type             { $2->append($1); $$ = new Formal(false, $2, $4); } 
+  "var" id_list ':' type       { $$ = new Formal(true, $2, $4); }
+| id_list ':' type             { $$ = new Formal(false, $1, $3); } 
 ;
 
 id_list :
-  /* nothing */                     { $$ = new Id_list(); }
+  T_id                              { $$ = new Id_list($1); }
 | id_list ',' T_id                  { $1->append($3); $$ = $1; }
 ;
 
@@ -150,16 +165,17 @@ type :
 ;
 
 block :
-  "begin" stmt stmt_list "end"      { $3->append($2); $$ = new Block($3); }
+  "begin" "end"                     { $$ = new Block(); }
+| "begin" stmt_list "end"           { $$ = new Block($2); }
 ;
 
 stmt_list :
-  /* nothing */                     { $$ = new Stmt_list(); }
+  stmt_notempty                     { $$ = new Stmt_list($1); }
 | stmt_list ';' stmt_notempty       { $1->append($3); $$ = $1; }
 ;
 
 stmt :
-  /* nothing */
+  /* nothing */                     { $$ = new Empty(); }
 | expr ":=" expr                    { $$ = new Assign($1, $3); }
 | block                             { $$ = $1; }
 | call                              { $$ = $1; }
@@ -177,12 +193,12 @@ stmt :
 
 stmt_notempty :
   expr ":=" expr                    { $$ = new Assign($1, $3); }
-| block                             { $$ = new Block(); }
-| call                              { $$ = new Call(); }
+| block                             { $$ = $1; }
+| call                              { $$ = $1; }
 | "if" expr "then" stmt "else" stmt { $$ = new If($2, $4, $6); }
 | "if" expr "then" stmt             { $$ = new If($2, $4); }
 | "while" expr "do" stmt            { $$ = new While($2, $4); }
-| T_id ':' stmt                     { $$ = new Label($1, $3); }
+| T_id ':' stmt                     { $$ = new Label_stmt($1, $3); }
 | "goto" T_id                       { $$ = new Goto($2); }
 | "return"                          { $$ = new Return(); }
 | "new" '[' expr ']' expr           { $$ = new Mem($3, $5); }
@@ -192,7 +208,7 @@ stmt_notempty :
 ;
 
 expr_list:
-  /* nothing */                 { $$ = new Expr_list(); }
+  expr                          { $$ = new Expr_list($1); }
 | expr_list ',' expr            { $1->append($3); $$ = $1; }
 ;
 
@@ -209,7 +225,7 @@ expr:
 | T_r_const                     { $$ = new Const($1); }
 | T_c_const                     { $$ = new Const($1); }
 | "nil"                         { $$ = new Nil(); }
-| call                          { $$ = new Call(); }
+| call                          { $$ = $1; }
 | '@' expr                      { $$ = new Ref($2); }
 | "not" expr                    { $$ = new UnOp("not", $2); }
 | '+' expr      %prec UPLUS     { $$ = new UnOp('+', $2); }
@@ -217,7 +233,7 @@ expr:
 | expr '+' expr                 { $$ = new BinOp($1, '+', $3); }
 | expr '-' expr                 { $$ = new BinOp($1, '-', $3); }
 | expr '*' expr                 { $$ = new BinOp($1, '*', $3); }
-| expr '/' expr                 { $$ = new BinOp($1, '/'; $3); }
+| expr '/' expr                 { $$ = new BinOp($1, '/', $3); }
 | expr "div" expr               { $$ = new BinOp($1, "div", $3); }
 | expr "mod" expr               { $$ = new BinOp($1, "mod", $3); }
 | expr "or" expr                { $$ = new BinOp($1, "or", $3); } 
@@ -231,7 +247,7 @@ expr:
 ;
 
 call :
-  T_id '(' expr expr_list ')'   { $4->append($3); $$ = new Call($1, $4); }
+  T_id '(' expr_list ')'        { $$ = new Call($1, $3); }
 | T_id '(' ')'                  { $$ = new Call($1); }
 ;
 
