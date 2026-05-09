@@ -2,9 +2,10 @@
 #define __AST_HPP__
 
 #include <iostream>
-#include <vector>
-#include <cstdlib>
 #include <utility>
+#include <vector>
+#include <string>
+#include <memory>
 
 enum class OpType {
     PLUS,       //both
@@ -53,34 +54,28 @@ class Expr: public AST {
 class Id : public Expr {
 
  public:
-    Id(char *v) : var(v) {}
-    ~Id() override { std::free(var); }
+    Id(std::string v) : var(v) {}
 
     void printAST(std::ostream &out) const override {
         out << "Id" << "(" << var << ")";
     }
 
  private:
-    char *var;
+    std::string var;
 };
 
 class Id_list : public AST {
 
  public:
-    Id_list(char *v) { id_list.push_back(v); }
-    ~Id_list() override {
-        for(auto v : id_list) {
-            std::free(v);
-        }
-    }
+    Id_list(std::string v) { id_list.push_back(v); }
 
-    void append(char *v) { id_list.push_back(v); }
+    void append(std::string v) { id_list.push_back(v); }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
 
         out << "Id_list(";
-        for(auto v : id_list) {
+        for(const auto &v : id_list) {
             if(!first) { out << ","; }
             first = false;
             out << v;
@@ -89,7 +84,7 @@ class Id_list : public AST {
     }
 
  private:
-    std::vector<char *> id_list;
+    std::vector<std::string> id_list;
 };
 
 class Result: public Expr {
@@ -133,15 +128,14 @@ class ConstChar: public Expr {
 class ConstString: public Expr {
 
  public:
-    ConstString(char *v) : var(v) {}
-    ~ConstString() override { std::free(var); }
+    ConstString(std::string v) : var(v) {}
 
     void printAST(std::ostream &out) const override {
         out << "ConstString" << "(" << var << ")";
     }
 
  private:
-    char *var;
+    std::string var;
 };
 
 
@@ -174,28 +168,28 @@ class ConstBool: public Expr {
 class Array_elem: public Expr {
 
  public:
-    Array_elem(Expr *e1, Expr *e2)  : expr1(e1), expr2(e2) {}
+    Array_elem(std::unique_ptr<Expr> e1, std::unique_ptr<Expr> e2)  : expr1(std::move(e1)), expr2(std::move(e2)) {}
 
     void printAST(std::ostream &out) const override {
         out << "ArrayElem" << "(" << *expr1 << "," << *expr2 << ")";
     }
 
  private:
-    Expr *expr1;
-    Expr *expr2;
+    std::unique_ptr<Expr> expr1;
+    std::unique_ptr<Expr> expr2;
 };
 
 class Deref: public Expr {
 
  public:
-    Deref(Expr *e) : expr(e) {}
+    Deref(std::unique_ptr<Expr> e) : expr(std::move(e)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Deref" << "(" << *expr << ")";
     }
 
  private:
-    Expr *expr;
+    std::unique_ptr<Expr> expr;
 };
 
 class Nil: public Expr {
@@ -211,20 +205,20 @@ class Nil: public Expr {
 class Ref: public Expr {
 
  public:
-    Ref(Expr *e) : expr(e) {}
+    Ref(std::unique_ptr<Expr> e) : expr(std::move(e)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Ref" << "(" << *expr << ")";
     }
 
  private:
-     Expr *expr;
+    std::unique_ptr<Expr> expr;
 };
 
 class UnOp: public Expr {
 
  public:
-    UnOp(OpType o, Expr *e) : op(o), expr(e) {}
+    UnOp(OpType o, std::unique_ptr<Expr> e) : op(o), expr(std::move(e)) {}
 
     void printAST(std::ostream &out) const override {
         out << "UnOp" << "(" << static_cast<int>(op) << "," << *expr << ")";
@@ -232,13 +226,13 @@ class UnOp: public Expr {
 
  private:
     OpType op;
-    Expr *expr;
+    std::unique_ptr<Expr> expr;
 };
 
 class BinOp: public Expr {
 
  public:
-    BinOp(Expr *e1, OpType o, Expr *e2) : expr1(e1), op(o), expr2(e2) {}
+    BinOp(std::unique_ptr<Expr> e1, OpType o, std::unique_ptr<Expr> e2) : expr1(std::move(e1)), op(o), expr2(std::move(e2)) {}
 
     void printAST(std::ostream &out) const override {
         out << "BinOp" << "(" << *expr1 << "," << static_cast<int>(op) << "," << *expr2 << ")";
@@ -246,22 +240,22 @@ class BinOp: public Expr {
 
  private:
     OpType op;
-    Expr *expr1;
-    Expr *expr2;
+    std::unique_ptr<Expr> expr1;
+    std::unique_ptr<Expr> expr2;
 };
 
 class Expr_list: public AST {
 
  public:
-    Expr_list(Expr *e) { expr_list.push_back(e); }
+    Expr_list(std::unique_ptr<Expr> e) { expr_list.push_back(std::move(e)); }
 
-    void append(Expr *e) { expr_list.push_back(e); }
+    void append(std::unique_ptr<Expr> e) { expr_list.push_back(std::move(e)); }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
 
         out << "Expr_list(";
-        for(auto e : expr_list) {
+        for(const auto &e : expr_list) {
             if(!first) { out << ","; }
             first = false;
             out << *e;
@@ -270,7 +264,7 @@ class Expr_list: public AST {
     }
 
  private:
-    std::vector<Expr *> expr_list; //TODO change simple ptrs to unique pointers
+    std::vector<std::unique_ptr<Expr>> expr_list;
 };
 
 class Stmt: public AST {
@@ -283,21 +277,21 @@ class Stmt: public AST {
 class Assign: public Stmt {
 
  public:
-    Assign(Expr *e1, Expr *e2) : expr1(e1), expr2(e2) {}
+    Assign(std::unique_ptr<Expr> e1, std::unique_ptr<Expr> e2) : expr1(std::move(e1)), expr2(std::move(e2)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Assign" << "(" << *expr1 << "," << *expr2 << ")";
     }
 
  private:
-    Expr *expr1;
-    Expr *expr2;
+    std::unique_ptr<Expr> expr1;
+    std::unique_ptr<Expr> expr2;
 };
 
 class If: public Stmt {
 
  public:
-    If(Expr *e, Stmt *s1, Stmt *s2 = {}) : expr(e), stmt1(s1), stmt2(s2) {}
+    If(std::unique_ptr<Expr> e, std::unique_ptr<Stmt> s1, std::unique_ptr<Stmt> s2 = {}) : expr(std::move(e)), stmt1(std::move(s1)), stmt2(std::move(s2)) {}
 
     void printAST(std::ostream &out) const override {
         out << "If" << "(" << *expr << "," << *stmt1;
@@ -306,50 +300,50 @@ class If: public Stmt {
     }
 
  private:
-    Expr *expr;
-    Stmt *stmt1;
-    Stmt *stmt2;
+    std::unique_ptr<Expr> expr;
+    std::unique_ptr<Stmt> stmt1;
+    std::unique_ptr<Stmt> stmt2;
 };
 
 class While: public Stmt {
 
  public: 
-     While(Expr *e, Stmt *s) : expr(e), stmt(s) {}
+     While(std::unique_ptr<Expr> e, std::unique_ptr<Stmt> s) : expr(std::move(e)), stmt(std::move(s)) {}
 
     void printAST(std::ostream &out) const override {
         out << "While" << "(" << *expr << "," << *stmt << ")"; 
     }
 
  private:
-    Expr *expr;
-    Stmt *stmt;
+    std::unique_ptr<Expr> expr;
+    std::unique_ptr<Stmt> stmt;
 };
 
 class Label_stmt: public Stmt {
 
  public:
-    Label_stmt(char *c , Stmt *s) : var(c), stmt(s) {}
+    Label_stmt(std::string c , std::unique_ptr<Stmt> s) : var(c), stmt(std::move(s)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Label_stmt" << "(" << var << "," << *stmt << ")"; 
     }
 
  private:
-    char *var;
-    Stmt *stmt;
+    std::string var;
+    std::unique_ptr<Stmt> stmt;
 };
 
 class Goto: public Stmt {
 
  public:
-    Goto(char *c) : var(c) {}
+    Goto(std::string v) : var(v) {}
 
     void printAST(std::ostream &out) const override {
         out << "Goto" << "(" << var << ")"; 
     }
 
  private:
-     char *var;
+    std::string var;
 };
 
 class Return: public Stmt {
@@ -365,7 +359,7 @@ class Return: public Stmt {
 class Mem: public Stmt {
 
  public:
-    Mem(Expr *e1, Expr *e2 = {}) : expr1(e1), expr2(e2) {}
+    Mem(std::unique_ptr<Expr> e1, std::unique_ptr<Expr> e2 = {}) : expr1(std::move(e1)), expr2(std::move(e2)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Mem" << "(" << *expr1;
@@ -374,35 +368,35 @@ class Mem: public Stmt {
     }
 
  private:
-     Expr *expr1;
-     Expr *expr2;
+    std::unique_ptr<Expr> expr1;
+    std::unique_ptr<Expr> expr2;
 };
 
 class Free: public Stmt {
 
  public:
-    Free(Expr *e) : expr(e) {}
+    Free(std::unique_ptr<Expr> e) : expr(std::move(e)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Free" << "(" << *expr << ")"; 
     }
 
  private:
-     Expr *expr;
+    std::unique_ptr<Expr> expr;
 };
 
 class Stmt_list: public AST {
 
  public:
-    Stmt_list(Stmt *s) { stmt_list.push_back(s); }
+    Stmt_list(std::unique_ptr<Stmt> s) { stmt_list.push_back(std::move(s)); }
 
-    void append(Stmt *s) { stmt_list.push_back(s); }
+    void append(std::unique_ptr<Stmt> s) { stmt_list.push_back(std::move(s)); }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
 
         out << "Stmt_list(";
-        for(auto s : stmt_list) {
+        for(const auto &s : stmt_list) {
             if(!first) { out << ","; }
             first = false;
             out << *s;
@@ -411,7 +405,7 @@ class Stmt_list: public AST {
     }
 
  private:
-    std::vector<Stmt *> stmt_list; //TODO later change simple ptrs to unique pointers
+    std::vector<std::unique_ptr<Stmt>> stmt_list;
 };
 
 class Empty: public Stmt {
@@ -427,7 +421,7 @@ class Empty: public Stmt {
 class Block: public Stmt {
 
  public:
-    Block(Stmt_list *s_list = {}) : stmt_list(s_list) {}
+    Block(std::unique_ptr<Stmt_list> s_list = {}) : stmt_list(std::move(s_list)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Block" << "(";
@@ -436,7 +430,7 @@ class Block: public Stmt {
     }
 
  private:
-    Stmt_list *stmt_list;
+    std::unique_ptr<Stmt_list> stmt_list;
 };
 
 class Type: public AST {
@@ -470,7 +464,7 @@ class DataType: public Type {
 class Array: public Type {
 
  public:
-    Array(Type *t, int n = {}) : type(t), num(n) {}
+    Array(std::unique_ptr<Type> t, int n = {}) : type(std::move(t)), num(n) {}
 
     void printAST(std::ostream &out) const override {
         out << "Array" << "(" << *type;
@@ -479,27 +473,27 @@ class Array: public Type {
     }
 
  private:
-    Type *type;
+    std::unique_ptr<Type> type;
     int num;
 };
 
 class Pointer: public Type {
 
  public:
-    Pointer(Type *t) : type(t) {}
+    Pointer(std::unique_ptr<Type> t) : type(std::move(t)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Pointer" << "(" << *type << ")";
     }
 
  private:
-    Type *type;
+    std::unique_ptr<Type> type;
 };
 
 class Formal: public AST {
 
  public:
-     Formal(bool b, Id_list *id_l, Type *t) : var_keyword(b), id_list(id_l), type(t) {}
+     Formal(bool b, std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) : var_keyword(b), id_list(std::move(id_l)), type(std::move(t)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Formal" << "(" << *id_list << "," << *type;
@@ -509,22 +503,22 @@ class Formal: public AST {
 
  private:
     bool var_keyword;
-    Id_list *id_list;
-    Type *type;
+    std::unique_ptr<Id_list> id_list;
+    std::unique_ptr<Type> type;
 };
 
 class Formal_list: public AST {
 
  public:
-    Formal_list(Formal *f) { formal_list.push_back(f); }
+    Formal_list(std::unique_ptr<Formal> f) { formal_list.push_back(std::move(f)); }
 
-    void append(Formal *f) { formal_list.push_back(f); }
+    void append(std::unique_ptr<Formal> f) { formal_list.push_back(std::move(f)); }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
 
         out << "Formal_list(";
-        for(auto f : formal_list) {
+        for(const auto &f : formal_list) {
             if(!first) { out << ","; }
             first = false;
             out << *f;
@@ -533,7 +527,7 @@ class Formal_list: public AST {
     }
 
  private:
-    std::vector<Formal *> formal_list;
+    std::vector<std::unique_ptr<Formal>> formal_list;
 };
 
 class Header: public AST {
@@ -546,7 +540,7 @@ class Header: public AST {
 class Proc: public Header {
 
  public:
-    Proc(char *c, Formal_list *f_list = {}) : var(c), formal_list(f_list) {}
+    Proc(std::string v, std::unique_ptr<Formal_list> f_list = {}) : var(v), formal_list(std::move(f_list)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Proc" << "(" << var;
@@ -555,16 +549,16 @@ class Proc: public Header {
     }
 
  private:
-    char *var;
-    Formal_list *formal_list;
+    std::string var;
+    std::unique_ptr<Formal_list> formal_list;
 };
 
 class Func: public Header {
 
  public:
-    Func(char *c, Formal_list *f_list, Type *t) : var(c), type(t), formal_list(f_list) {}
+    Func(std::string v, std::unique_ptr<Formal_list> f_list, std::unique_ptr<Type> t) : var(v), type(std::move(t)), formal_list(std::move(f_list)) {}
 
-    Func(char *c, Type *t) : var(c), type(t), formal_list(NULL) {}
+    Func(std::string v, std::unique_ptr<Type> t) : var(v), type(std::move(t)), formal_list(nullptr) {}
 
     void printAST(std::ostream &out) const override {
         out << "Func" << "(" << var << "," << *type;
@@ -573,9 +567,9 @@ class Func: public Header {
     }
 
  private:
-    char *var;
-    Type *type;
-    Formal_list *formal_list;
+    std::string var;
+    std::unique_ptr<Type> type;
+    std::unique_ptr<Formal_list> formal_list;
 };
 
 class Local: public AST {
@@ -589,15 +583,15 @@ class Local_list: public AST {
 
  public:
     Local_list() = default;
-    Local_list(Local *l) { local_list.push_back(l); }
+    Local_list(std::unique_ptr<Local> l) { local_list.push_back(std::move(l)); }
 
-    void append(Local *l) { local_list.push_back(l); }
+    void append(std::unique_ptr<Local> l) { local_list.push_back(std::move(l)); }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
 
         out << "Local_list(";
-        for(auto l : local_list) {
+        for(const auto &l : local_list) {
             if(!first) { out << ","; }
             first = false;
             out << *l;
@@ -606,74 +600,74 @@ class Local_list: public AST {
     }
 
  private:
-    std::vector<Local *> local_list;
+    std::vector<std::unique_ptr<Local>> local_list;
 };
 
 class Forward: public Local {
 
  public:
-    Forward(Header *h) : header(h) {}
+    Forward(std::unique_ptr<Header> h) : header(std::move(h)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Forward" << "(" << *header << ")";
     }
 
  private:
-    Header *header;
+    std::unique_ptr<Header> header;
 };
 
 class Body: public AST {
 
  public:
-    Body(Local_list *l_list, Block *b) : local_list(l_list), block(b) {}
+    Body(std::unique_ptr<Local_list> l_list, std::unique_ptr<Block> b) : local_list(std::move(l_list)), block(std::move(b)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Body" << "(" << *local_list << "," << *block << ")";
     }
 
  private:
-    Local_list *local_list;
-    Block *block;
+    std::unique_ptr<Local_list> local_list;
+    std::unique_ptr<Block> block;
 };
 
 class FuncDef: public Local {
 
  public:
-    FuncDef(Header *h, Body *b) : header(h), body(b) {}
+    FuncDef(std::unique_ptr<Header> h, std::unique_ptr<Body> b) : header(std::move(h)), body(std::move(b)) {}
 
     void printAST(std::ostream &out) const override {
         out << "FuncDef" << "(" << *header << "," << *body << ")";
     }
 
  private:
-    Header *header;
-    Body *body;
+    std::unique_ptr<Header> header;
+    std::unique_ptr<Body> body;
 };
 
 class Label: public Local {
 
  public:
-    Label(Id_list *id_l) : id_list(id_l) {}
+    Label(std::unique_ptr<Id_list> id_l) : id_list(std::move(id_l)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Label" << "(" << *id_list << ")";
     }
 
  private:
-    Id_list *id_list;
+    std::unique_ptr<Id_list> id_list;
 };
 
 class Var_list: public AST {
 
  public:
-    Var_list(Id_list *id_l, Type *t) { auto var = std::make_pair(id_l, t); var_list.push_back(var); }
+    Var_list(std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
 
-    void append(Id_list *id_l, Type *t) { auto var = std::make_pair(id_l, t); var_list.push_back(var); }
+    void append(std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
 
     void printAST(std::ostream &out) const override {
         out << "Var_list" << "(";
         bool first = true;
-        for(auto v : var_list) {
+        for(const auto &v : var_list) {
                 if(!first) { out << ","; }
                 out << *v.first << ":" <<  *v.second;
         }
@@ -681,40 +675,40 @@ class Var_list: public AST {
     }
 
  private:
-    std::vector<std::pair<Id_list *, Type *>> var_list;
+    std::vector<std::pair<std::unique_ptr<Id_list>, std::unique_ptr<Type>>> var_list;
 };
 
 class VarDec: public Local {
 
  public:
-    VarDec(Var_list *v_list) : var_list(v_list) {}
+    VarDec(std::unique_ptr<Var_list> v_list) : var_list(std::move(v_list)) {}
 
     void printAST(std::ostream &out) const override {
         out << "VarDec" << "(" << *var_list << ")";
     }
 
  private:
-    Var_list *var_list;
+    std::unique_ptr<Var_list> var_list;
 };
 
 class Program: public AST {
 
  public:
-    Program(char *c, Body *b) : var(c), body(b) {}
+    Program(std::string v, std::unique_ptr<Body> b) : var(v), body(std::move(b)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Program" << "(" << var << "," << *body << ")";
     }
 
  private:
-    char *var;
-    Body *body;
+    std::string var;
+    std::unique_ptr<Body> body;
 };
 
 class CallExpr: public Expr {
 
  public:
-    CallExpr(char *v, Expr_list *e_list = {}) : var(v), expr_list(e_list) {}
+    CallExpr(std::string v, std::unique_ptr<Expr_list> e_list = {}) : var(v), expr_list(std::move(e_list)) {}
 
     void printAST(std::ostream &out) const override {
         out << "CallExpr" << "(" << var;
@@ -723,14 +717,14 @@ class CallExpr: public Expr {
     }
 
  private:
-    char *var;
-    Expr_list *expr_list;
+    std::string var;
+    std::unique_ptr<Expr_list> expr_list;
 };
 
 class CallStmt: public Stmt {
 
  public:
-    CallStmt(CallExpr *c) : call(c) {}
+    CallStmt(std::unique_ptr<CallExpr> c) : call(std::move(c)) {}
 
     void printAST(std::ostream &out) const override {
         //out << "CallStmt" << "(" << var;
@@ -742,7 +736,7 @@ class CallStmt: public Stmt {
  private:
     //char *var;
     //Stmt_list *stmt_list;
-    CallExpr *call;
+    std::unique_ptr<CallExpr> call;
 };
 
 

@@ -1,13 +1,30 @@
+%require "3.8"
+%language "C++"
+%locations
+%output "parser.cpp"
+%defines "parser.hpp"
+%verbose
+%define api.location.file "location.hpp"
+
 %code requires {
-    #include "ast.hpp"
+#include "ast.hpp"
 }
 
 %{
 #include <cstdio>
-#include "ast.hpp"
+#include <memory>
+#include <string>
 #include "lexer.hpp"
-#include "parser.hpp"
+
+extern FILE *yyin;
+YY_DECL;
 %}
+
+%define api.value.type variant
+%define api.token.constructor
+%define api.value.automove
+%define parse.assert
+%define parse.error verbose
 
 %token T_and       "and"
 %token T_array     "array"
@@ -42,11 +59,11 @@
 %token T_var       "var"
 %token T_while     "while"
 
-%token<var> T_id
-%token<integer> T_d_const
-%token<character> T_c_const
-%token<real> T_r_const
-%token<var> T_s_const
+%token<std::string> T_id
+%token<int> T_d_const
+%token<char> T_c_const
+%token<double> T_r_const
+%token<std::string> T_s_const
 
 %token T_neq       "<>"
 %token T_ge        ">="
@@ -62,209 +79,182 @@
 %right '@'
 %left '[' ']'
 
-%type<program>      program
-%type<body>         body
-%type<block>        block
-%type<local>        local
-%type<local_list>   local_list
-%type<header>       header
-%type<formal>       formal
-%type<formal_list>  formal_list
-%type<stmt>         stmt
-%type<stmt>         stmt_notempty
-%type<stmt_list>    stmt_list
-%type<expr>         expr
-%type<expr_list>    expr_list
-%type<type>         type
-%type<var_list>     var_list
-%type<id_list>      id_list
-%type<call>         call
-
-%union {
-
-    //variables
-    int integer;
-    double real;
-    char character;
-    char *var;
-
-    //structure
-    Program *program;
-    Body *body;
-    Block *block;
-    Local *local;
-    Local_list *local_list;
-    Header *header;
-    Formal *formal;
-    Formal_list *formal_list;
-    Stmt *stmt;
-    Stmt_list *stmt_list;
-    Expr *expr;
-    Expr_list *expr_list;
-    Type *type;
-    Var_list *var_list;
-    Id_list *id_list;
-    CallExpr *call;
-
-}
+%type<std::unique_ptr<Program>>     program
+%type<std::unique_ptr<Body>>        body
+%type<std::unique_ptr<Block>>       block
+%type<std::unique_ptr<Local>>       local
+%type<std::unique_ptr<Local_list>>  local_list
+%type<std::unique_ptr<Header>>      header
+%type<std::unique_ptr<Formal>>      formal
+%type<std::unique_ptr<Formal_list>> formal_list
+%type<std::unique_ptr<Stmt>>        stmt
+%type<std::unique_ptr<Stmt>>        stmt_notempty
+%type<std::unique_ptr<Stmt_list>>   stmt_list
+%type<std::unique_ptr<Expr>>        expr
+%type<std::unique_ptr<Expr_list>>   expr_list
+%type<std::unique_ptr<Type>>        type
+%type<std::unique_ptr<Var_list>>    var_list
+%type<std::unique_ptr<Id_list>>     id_list
+%type<std::unique_ptr<CallExpr>>    call
 
 %expect 1
 
 %%
 
 program :
-  "program" T_id ';' body '.'       { $$ = new Program($2, $4); std::cout << "AST: " << *$$ << std::endl; }
+  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); std::cout << "AST: " << *$$ << std::endl; }
 ;
 
 body :
-  local_list block                  { $$ = new Body($1, $2); }
+  local_list block                  { $$ = std::make_unique<Body>($1, $2); }
 ;
 
 local_list:
-  /* nothing */                     { $$ = new Local_list(); }
-| local_list local                  { $1->append($2); $$ = $1; }
+  /* nothing */                     { $$ = std::make_unique<Local_list>(); }
+| local_list local                  { $$ = $1; $$->append($2); }
 ;
 
 var_list :
-  id_list ':' type ';'                             { $$ = new Var_list($1, $3); }
-| var_list id_list ':' type ';'                    { $1->append($2, $4); $$ = $1; }
+  id_list ':' type ';'                             { $$ = std::make_unique<Var_list>($1, $3); }
+| var_list id_list ':' type ';'                    { $$ = $1; $$->append($2, $4); }
 ;
 
 local :
-  "var" var_list                    { $$ = new VarDec($2); }
-| "label" id_list ';'               { $$ = new Label($2); }
-| header ';' body ';'               { $$ = new FuncDef($1, $3); }
-| "forward" header ';'              { $$ = new Forward($2); }
+  "var" var_list                    { $$ = std::make_unique<VarDec>($2); }
+| "label" id_list ';'               { $$ = std::make_unique<Label>($2); }
+| header ';' body ';'               { $$ = std::make_unique<FuncDef>($1, $3); }
+| "forward" header ';'              { $$ = std::make_unique<Forward>($2); }
 ;
 
 header :
-  "procedure" T_id '(' formal_list ')'                  { $$ = new Proc($2, $4); }
-| "procedure" T_id '(' ')'                              { $$ = new Proc($2); }
-| "function" T_id '(' formal_list ')' ':' type          { $$ = new Func($2, $4, $7); }
-| "function" T_id '(' ')' ':' type                      { $$ = new Func($2, $6); }
+  "procedure" T_id '(' formal_list ')'                  { $$ = std::make_unique<Proc>($2, $4); }
+| "procedure" T_id '(' ')'                              { $$ = std::make_unique<Proc>($2); }
+| "function" T_id '(' formal_list ')' ':' type          { $$ = std::make_unique<Func>($2, $4, $7); }
+| "function" T_id '(' ')' ':' type                      { $$ = std::make_unique<Func>($2, $6); }
 ;
 
 formal_list :
-  formal                            { $$ = new Formal_list($1); }
-| formal_list ';' formal            { $1->append($3); $$ = $1; }
+  formal                            { $$ = std::make_unique<Formal_list>($1); }
+| formal_list ';' formal            { $$ = $1; $$->append($3); }
 ;
 
 formal :
-  "var" id_list ':' type       { $$ = new Formal(true, $2, $4); }
-| id_list ':' type             { $$ = new Formal(false, $1, $3); }
+  "var" id_list ':' type       { $$ = std::make_unique<Formal>(true, $2, $4); }
+| id_list ':' type             { $$ = std::make_unique<Formal>(false, $1, $3); }
 ;
 
 id_list :
-  T_id                              { $$ = new Id_list($1); }
-| id_list ',' T_id                  { $1->append($3); $$ = $1; }
+  T_id                              { $$ = std::make_unique<Id_list>($1); }
+| id_list ',' T_id                  { $$ = $1; $$->append($3); }
 ;
 
 type :
-  "integer"                             { $$ = new DataType(D_type::INT); }
-| "real"                                { $$ = new DataType(D_type::REAL); }
-| "boolean"                             { $$ = new DataType(D_type::BOOL); }
-| "char"                                { $$ = new DataType(D_type::CHAR); }
-| "array" '[' T_d_const ']' "of" type   { $$ = new Array($6, $3); }
-| "array" "of" type                     { $$ = new Array($3); }
-| '^' type                              { $$ = new Pointer($2); }
+  "integer"                             { $$ = std::make_unique<DataType>(D_type::INT); }
+| "real"                                { $$ = std::make_unique<DataType>(D_type::REAL); }
+| "boolean"                             { $$ = std::make_unique<DataType>(D_type::BOOL); }
+| "char"                                { $$ = std::make_unique<DataType>(D_type::CHAR); }
+| "array" '[' T_d_const ']' "of" type   { $$ = std::make_unique<Array>($6, $3); }
+| "array" "of" type                     { $$ = std::make_unique<Array>($3); }
+| '^' type                              { $$ = std::make_unique<Pointer>($2); }
 ;
 
 block :
-  "begin" "end"                     { $$ = new Block(); }
-| "begin" stmt_list "end"           { $$ = new Block($2); }
+  "begin" "end"                     { $$ = std::make_unique<Block>(); }
+| "begin" stmt_list "end"           { $$ = std::make_unique<Block>($2); }
 ;
 
 stmt_list :
-  stmt_notempty                     { $$ = new Stmt_list($1); }
-| stmt_list ';' stmt_notempty       { $1->append($3); $$ = $1; }
+  stmt_notempty                     { $$ = std::make_unique<Stmt_list>($1); }
+| stmt_list ';' stmt_notempty       { $$ = $1; $$->append($3); }
 ;
 
 stmt :
-  /* nothing */                     { $$ = new Empty(); }
-| expr ":=" expr                    { $$ = new Assign($1, $3); }
+  /* nothing */                     { $$ = std::make_unique<Empty>(); }
+| expr ":=" expr                    { $$ = std::make_unique<Assign>($1, $3); }
 | block                             { $$ = $1; }
-| call                              { $$ = new CallStmt($1); }
-| "if" expr "then" stmt "else" stmt { $$ = new If($2, $4, $6); }
-| "if" expr "then" stmt             { $$ = new If($2, $4); }
-| "while" expr "do" stmt            { $$ = new While($2, $4); }
-| T_id ':' stmt                     { $$ = new Label_stmt($1, $3); }
-| "goto" T_id                       { $$ = new Goto($2); }
-| "return"                          { $$ = new Return(); }
-| "new" '[' expr ']' expr           { $$ = new Mem($3, $5); }
-| "new" expr                        { $$ = new Mem($2); }
-| "dispose" '[' ']' expr            { $$ = new Free($4); }
-| "dispose" expr                    { $$ = new Free($2); }
+| call                              { $$ = std::make_unique<CallStmt>($1); }
+| "if" expr "then" stmt "else" stmt { $$ = std::make_unique<If>($2, $4, $6); }
+| "if" expr "then" stmt             { $$ = std::make_unique<If>($2, $4); }
+| "while" expr "do" stmt            { $$ = std::make_unique<While>($2, $4); }
+| T_id ':' stmt                     { $$ = std::make_unique<Label_stmt>($1, $3); }
+| "goto" T_id                       { $$ = std::make_unique<Goto>($2); }
+| "return"                          { $$ = std::make_unique<Return>(); }
+| "new" '[' expr ']' expr           { $$ = std::make_unique<Mem>($3, $5); }
+| "new" expr                        { $$ = std::make_unique<Mem>($2); }
+| "dispose" '[' ']' expr            { $$ = std::make_unique<Free>($4); }
+| "dispose" expr                    { $$ = std::make_unique<Free>($2); }
 ;
 
 stmt_notempty :
-  expr ":=" expr                    { $$ = new Assign($1, $3); }
+  expr ":=" expr                    { $$ = std::make_unique<Assign>($1, $3); }
 | block                             { $$ = $1; }
-| call                              { $$ = new CallStmt($1); }
-| "if" expr "then" stmt "else" stmt { $$ = new If($2, $4, $6); }
-| "if" expr "then" stmt             { $$ = new If($2, $4); }
-| "while" expr "do" stmt            { $$ = new While($2, $4); }
-| T_id ':' stmt                     { $$ = new Label_stmt($1, $3); }
-| "goto" T_id                       { $$ = new Goto($2); }
-| "return"                          { $$ = new Return(); }
-| "new" '[' expr ']' expr           { $$ = new Mem($3, $5); }
-| "new" expr                        { $$ = new Mem($2); }
-| "dispose" '[' ']' expr            { $$ = new Free($4); }
-| "dispose" expr                    { $$ = new Free($2); }
+| call                              { $$ = std::make_unique<CallStmt>($1); }
+| "if" expr "then" stmt "else" stmt { $$ = std::make_unique<If>($2, $4, $6); }
+| "if" expr "then" stmt             { $$ = std::make_unique<If>($2, $4); }
+| "while" expr "do" stmt            { $$ = std::make_unique<While>($2, $4); }
+| T_id ':' stmt                     { $$ = std::make_unique<Label_stmt>($1, $3); }
+| "goto" T_id                       { $$ = std::make_unique<Goto>($2); }
+| "return"                          { $$ = std::make_unique<Return>(); }
+| "new" '[' expr ']' expr           { $$ = std::make_unique<Mem>($3, $5); }
+| "new" expr                        { $$ = std::make_unique<Mem>($2); }
+| "dispose" '[' ']' expr            { $$ = std::make_unique<Free>($4); }
+| "dispose" expr                    { $$ = std::make_unique<Free>($2); }
 ;
 
 expr_list:
-  expr                          { $$ = new Expr_list($1); }
-| expr_list ',' expr            { $1->append($3); $$ = $1; }
+  expr                          { $$ = std::make_unique<Expr_list>($1); }
+| expr_list ',' expr            { $$ = $1; $$->append($3); }
 ;
 
 expr:
-  T_id                          { $$ = new Id($1); }
-| "result"                      { $$ = new Result(); }
-| T_s_const                     { $$ = new ConstString($1); }
-| expr '[' expr ']'             { $$ = new Array_elem($1, $3); }
-| expr '^'                      { $$ = new Deref($1); }
+  T_id                          { $$ = std::make_unique<Id>($1); }
+| "result"                      { $$ = std::make_unique<Result>(); }
+| T_s_const                     { $$ = std::make_unique<ConstString>($1); }
+| expr '[' expr ']'             { $$ = std::make_unique<Array_elem>($1, $3); }
+| expr '^'                      { $$ = std::make_unique<Deref>($1); }
 | '(' expr ')'                  { $$ = $2; }
-|  T_d_const                    { $$ = new ConstInt($1); }
-| "true"                        { $$ = new ConstBool(true); }
-| "false"                       { $$ = new ConstBool(false); }
-| T_r_const                     { $$ = new ConstReal($1); }
-| T_c_const                     { $$ = new ConstChar($1); }
-| "nil"                         { $$ = new Nil(); }
+|  T_d_const                    { $$ = std::make_unique<ConstInt>($1); }
+| "true"                        { $$ = std::make_unique<ConstBool>(true); }
+| "false"                       { $$ = std::make_unique<ConstBool>(false); }
+| T_r_const                     { $$ = std::make_unique<ConstReal>($1); }
+| T_c_const                     { $$ = std::make_unique<ConstChar>($1); }
+| "nil"                         { $$ = std::make_unique<Nil>(); }
 | call                          { $$ = $1; }
-| '@' expr                      { $$ = new Ref($2); }
-| "not" expr                    { $$ = new UnOp(OpType::NOT, $2); }
-| '+' expr      %prec UPLUS     { $$ = new UnOp(OpType::PLUS, $2); }
-| '-' expr      %prec UMINUS    { $$ = new UnOp(OpType::MINUS, $2); }
-| expr '+' expr                 { $$ = new BinOp($1, OpType::PLUS, $3); }
-| expr '-' expr                 { $$ = new BinOp($1, OpType::MINUS, $3); }
-| expr '*' expr                 { $$ = new BinOp($1, OpType::MULT, $3); }
-| expr '/' expr                 { $$ = new BinOp($1, OpType::DIV_SYM, $3); }
-| expr "div" expr               { $$ = new BinOp($1, OpType::DIV, $3); }
-| expr "mod" expr               { $$ = new BinOp($1, OpType::MOD, $3); }
-| expr "or" expr                { $$ = new BinOp($1, OpType::OR, $3); } 
-| expr "and" expr               { $$ = new BinOp($1, OpType::AND, $3); }
-| expr '=' expr                 { $$ = new BinOp($1, OpType::EQ, $3); }
-| expr "<>" expr                { $$ = new BinOp($1, OpType::NEQ, $3); }
-| expr '<' expr                 { $$ = new BinOp($1, OpType::LE, $3); }
-| expr "<=" expr                { $$ = new BinOp($1, OpType::LE_EQ, $3); }
-| expr '>' expr                 { $$ = new BinOp($1, OpType::GR, $3); }
-| expr ">=" expr                { $$ = new BinOp($1, OpType::GR_EQ, $3); }
+| '@' expr                      { $$ = std::make_unique<Ref>($2); }
+| "not" expr                    { $$ = std::make_unique<UnOp>(OpType::NOT, $2); }
+| '+' expr      %prec UPLUS     { $$ = std::make_unique<UnOp>(OpType::PLUS, $2); }
+| '-' expr      %prec UMINUS    { $$ = std::make_unique<UnOp>(OpType::MINUS, $2); }
+| expr '+' expr                 { $$ = std::make_unique<BinOp>($1, OpType::PLUS, $3); }
+| expr '-' expr                 { $$ = std::make_unique<BinOp>($1, OpType::MINUS, $3); }
+| expr '*' expr                 { $$ = std::make_unique<BinOp>($1, OpType::MULT, $3); }
+| expr '/' expr                 { $$ = std::make_unique<BinOp>($1, OpType::DIV_SYM, $3); }
+| expr "div" expr               { $$ = std::make_unique<BinOp>($1, OpType::DIV, $3); }
+| expr "mod" expr               { $$ = std::make_unique<BinOp>($1, OpType::MOD, $3); }
+| expr "or" expr                { $$ = std::make_unique<BinOp>($1, OpType::OR, $3); } 
+| expr "and" expr               { $$ = std::make_unique<BinOp>($1, OpType::AND, $3); }
+| expr '=' expr                 { $$ = std::make_unique<BinOp>($1, OpType::EQ, $3); }
+| expr "<>" expr                { $$ = std::make_unique<BinOp>($1, OpType::NEQ, $3); }
+| expr '<' expr                 { $$ = std::make_unique<BinOp>($1, OpType::LE, $3); }
+| expr "<=" expr                { $$ = std::make_unique<BinOp>($1, OpType::LE_EQ, $3); }
+| expr '>' expr                 { $$ = std::make_unique<BinOp>($1, OpType::GR, $3); }
+| expr ">=" expr                { $$ = std::make_unique<BinOp>($1, OpType::GR_EQ, $3); }
 ;
 
 call :
-  T_id '(' expr_list ')'        { $$ = new CallExpr($1, $3); }
-| T_id '(' ')'                  { $$ = new CallExpr($1); }
+  T_id '(' expr_list ')'        { $$ = std::make_unique<CallExpr>($1, $3); }
+| T_id '(' ')'                  { $$ = std::make_unique<CallExpr>($1); }
 ;
 
 %%
 
-void yyerror(const char *msg)  {
-    fprintf(stderr, "\033[91mError: %s at line %d\033[0m\n", msg, yylineno);
-    exit(1);
+void yy::parser::error(const location_type &l, const std::string &m)  {
+    std::cerr << "\033[91mError: " << m << " at line "<< l.begin.line << "\033[0m" << std::endl;
+    std::exit(1);
 }
 
 int main() {
-    int result = yyparse();
+    yy::parser p;
+    int result = p.parse();
 
     if(result == 0)
         printf("Successful parsing\n");
