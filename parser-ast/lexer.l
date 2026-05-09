@@ -13,7 +13,10 @@
 #include <memory>
 #include <string>
 #include "ast.hpp"
+
 static yy::location loc;
+
+#define YY_USER_ACTION loc.columns(yyleng);
 %}
 
 
@@ -23,6 +26,10 @@ D [0-9]
 L [A-Za-z]
 
 %%
+
+%{
+loc.step();
+%}
 
 "and"       { return yy::parser::make_T_and(loc); }
 "array"     { return yy::parser::make_T_array(loc); }
@@ -61,14 +68,14 @@ L [A-Za-z]
 
 {D}+                { return yy::parser::make_T_d_const(atoi(yytext), loc); }
 
-[ \t\r]+            { /* nothing */ }
-\n                  { /* nothing */ }
+[ \t\r]+            { loc.step(); }
+\n                  { loc.lines(yyleng); loc.step(); }
 
 "(*"                { BEGIN(COMMENT); }
 <COMMENT>"*)"       { BEGIN(INITIAL); }
-<COMMENT>\n         { /* nothing */ }
+<COMMENT>\n         { loc.lines(yyleng); loc.step(); }
 <COMMENT>"*"        { /* nothing */ }
-<COMMENT>[^*\n]+    { /* nothing */ }
+<COMMENT>[^*\n]+    { loc.step(); }
 
 "<>"                { return yy::parser::make_T_neq(loc); }
 
