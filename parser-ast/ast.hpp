@@ -727,15 +727,10 @@ class CallStmt: public Stmt {
     CallStmt(std::unique_ptr<CallExpr> c) : call(std::move(c)) {}
 
     void printAST(std::ostream &out) const override {
-        //out << "CallStmt" << "(" << var;
-        //if(stmt_list) { out << "," << *stmt_list; }
-        //out<< ")";
         out << *call;
     }
 
  private:
-    //char *var;
-    //Stmt_list *stmt_list;
     std::unique_ptr<CallExpr> call;
 };
 
