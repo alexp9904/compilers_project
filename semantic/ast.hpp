@@ -14,8 +14,8 @@ enum class OpType {
     MINUS,      //both
     NOT,        //unop only
     MULT,
-    DIV_SYM,
     DIV,
+    DIV_SYM,
     MOD,
     OR,
     AND,
@@ -52,6 +52,8 @@ class Expr: public AST {
  public:
     sType getType() const { return type; }
 
+    virtual bool isLval() { return false; }
+
     void check_type(sType expected_type, const std::string &msg) {
         sem_analyze();
         if(!(isEqual(type, expected_type))) { sem_error("type mismatch in " + msg); }
@@ -69,6 +71,8 @@ class Id : public Expr {
     void printAST(std::ostream &out) const override {
         out << "Id" << "(" << var << ")";
     }
+
+    bool isLval() override { return true; }
 
  private:
     std::string var;
@@ -106,6 +110,8 @@ class Result: public Expr {
         out << "Result";
     }
 
+    bool isLval() override { return true; }
+
  private:
 };
 
@@ -118,11 +124,7 @@ class ConstInt: public Expr {
         out << "ConstInt" << "(" << num << ")";
     }
 
-    void sem_analyze() override {
-        type.kind = sType::INT;
-        type.ref  = nullptr;
-        type.size = 0;
-    }
+    void sem_analyze() override { type.kind = sType::INT; }
 
  private:
     const int num;
@@ -137,11 +139,7 @@ class ConstChar: public Expr {
         out << "ConstChar" << "(" << const_char << ")";
     }
 
-    void sem_analyze() override {
-        type.kind = sType::CHAR;
-        type.ref  = nullptr;
-        type.size = 0;  
-    }
+    void sem_analyze() override { type.kind = sType::CHAR; }
 
  private:
     const char const_char;
@@ -156,14 +154,19 @@ class ConstString: public Expr {
         out << "ConstString" << "(" << var << ")";
     }
 
+    bool isLval() override { return true; }
+
     void sem_analyze() override {
+        ptr_type = makeChar();
+
         type.kind = sType::ARRAY;
-        type.ref = sType::CHAR;
+        type.ref  = &ptr_type;
         type.size = var.length()+1;
     }
 
  private:
     std::string var;
+    sType ptr_type;
 };
 
 
@@ -206,6 +209,8 @@ class Array_elem: public Expr {
         out << "ArrayElem" << "(" << *expr1 << "," << *expr2 << ")";
     }
 
+    bool isLval() override { return true; }
+
     void sem_analyze() override {
         expr1->sem_analyze();
         sType expr1_type = expr1->getType();
@@ -230,12 +235,14 @@ class Deref: public Expr {
         out << "Deref" << "(" << *expr << ")";
     }
 
+    bool isLval() override { return true; }
+
     void sem_analyze() override {
         expr->sem_analyze();
         sType expr_type = expr->getType();
 
         if(expr_type.kind != sType::POINTER) { sem_error("Dereference operand must be pointer"); }
-
+        if(expr_type.ref == nullptr) { sem_error("Cannot dereference NIL pointer"); }
         type = *expr_type.ref;
     }
 
@@ -253,10 +260,8 @@ class Nil: public Expr {
     }
 
     void sem_analyze() override {
-        //make sType with kind = ptr and ref = nullptr ?
         type.kind = sType::POINTER;
-        type.ref = nullptr;
-        type.size = 0;
+        //ref is already initialized as nullptr
     }
 };
 
@@ -271,13 +276,15 @@ class Ref: public Expr {
 
     void sem_analyze() override {
         //check l-val and make type.kind pointer and type.ref to expr.kind
+
         expr->sem_analyze();
-        sType expr_type = expr->getType();
-        type = makePointer(expr_type);
+        ptr_type = expr->getType();
+        type = makePointer(ptr_type);
     }
 
  private:
     std::unique_ptr<Expr> expr;
+    sType ptr_type;
 };
 
 class UnOp: public Expr {
@@ -306,7 +313,8 @@ class UnOp: public Expr {
                 type = expr_type;
                 break;
             }
-        }
+            default:
+                sem_error("Invalid operator for Unary operation");
     }
 
  private:
@@ -452,17 +460,29 @@ class Assign: public Stmt {
     }
 
     void sem_analyze() override {
+        //check l-val
+        if(!(expr1->isLval())) { sem_error("Assignment operand should be an L-value"); }
+
         expr1->sem_analyze();
         expr2->sem_analyze();
-
         sType expr1_type = expr1->getType();
         sType expr2_type = expr2->getType();
 
-        //Should go as follows:
-        //check if expr1 is lvalue, check if expr2 is rvalue
-        //check if expr1's and expr2's type are compatible
-        //update Symbol Table entry
-
+        //check type match
+        switch(expr1_type.kind) {
+            case sType::INT: case sType::CHAR: case sType::BOOL: case sType::UARRAY: case sType::POINTER: {
+                if(!(isEqual(expr1_type, expr2_type))) { sem_error("Invalid assignment between L and R values"); }
+                break;
+            }
+            case sType::REAL: {
+                if(!(isArithmetic(expr2_type))) { sem_error("Invalid assignment between L and R values"); }
+                break;
+            }
+            case sType::ARRAY: {
+                if(!(isArray(expr2_type))) { sem_error("Invalid assignment between L and R values"); }
+                break;
+            }
+        }
     }
 
  private:
@@ -563,14 +583,15 @@ class Mem: public Stmt {
 
     void sem_analyze() override {
         expr1->sem_analyze();
-        sType expr_type = expr1->getType();
+        sType expr1_type = expr1->getType();
 
-        if(expr_type.kind != sType::POINTER) { sem_error("\"new\" operand must be pointer"); }
+        if(expr1_type.kind != sType::POINTER) { sem_error("\"new\" operand must be pointer"); }
 
         if(expr2) {
-            if(!isArray(*expr_type.ref)) {
-                sem_error("\"new []\" operand must be pointer to array");
-            }
+            expr2->sem_analyze();
+            sType expr2_type = expr2->getType();
+            if(expr2_type.kind != sType::INT) { sem_error("\"new\" operands size must be integer");  }
+            if(!isArray(*expr1_type.ref)) { sem_error("\"new []\" operand must be pointer to array"); }
         }
     }
 
@@ -625,7 +646,7 @@ class Stmt_list: public AST {
         out << ")";
     }
 
-    void sem_analyze() override { 
+    void sem_analyze() override {
         for(const auto &s : stmt_list) { s->sem_analyze(); }
     }
 
@@ -667,8 +688,10 @@ class Block: public Stmt {
 class Type: public AST {
 
  public:
+     virtual sType toSType() = 0;
 
- private:
+ protected:
+     sType var;
 };
 
 class DataType: public Type {
@@ -678,14 +701,26 @@ class DataType: public Type {
 
     void printAST(std::ostream &out) const override {
         out << "DataType" << "(";
-
         int id = static_cast<int>(type);
+
         switch(id) {
             case 0: { out << "integer" << ")"; break; }
             case 1: { out << "real" << ")"; break; }
             case 2: { out << "boolean" << ")"; break; }
             case 3: { out << "character" << ")"; break; }
         }
+    }
+
+    sType toSType() override {
+
+        switch(type) {
+            case D_type::INT:  { var = makeInt();  break; }
+            case D_type::REAL: { var = makeReal(); break; }
+            case D_type::BOOL: { var = makeBool(); break; }
+            case D_type::CHAR: { var = makeChar(); break; }
+        }
+
+        return var;
     }
 
  private:
@@ -703,16 +738,26 @@ class Array: public Type {
         out << ")";
     }
 
-    void sem_analyze() override {
-        if(num) {
-            type.kind = ARRAY;
-            type.size = num; 
+    sType toSType() override {
+        array_type = type->toSType();
 
-        else { type.kind = UARRAY; }
+        if(num) {
+            var.kind = sType::ARRAY;
+            var.ref  = *array_type;
+            var.size = num;
+        }
+        else {
+            var.kind = sType::UARRAY;
+            var.ref  = *array_type;
+            //size init at 0;
+        }
+
+        return var;
     }
 
  private:
     std::unique_ptr<Type> type;
+    sType array_type;
     int num;
 };
 
@@ -725,8 +770,15 @@ class Pointer: public Type {
         out << "Pointer" << "(" << *type << ")";
     }
 
+    sType toSType() override {
+        ptr_type = type->toSType();
+        var = makePointer(ptr_type);
+        return var;
+    }
+
  private:
     std::unique_ptr<Type> type;
+    sType ptr_type;
 };
 
 class Formal: public AST {
@@ -909,6 +961,7 @@ class Var_list: public AST {
         for(const auto &v : var_list) {
                 if(!first) { out << ","; }
                 out << *v.first << ":" <<  *v.second;
+                first = false;
         }
         out << ")";
     }

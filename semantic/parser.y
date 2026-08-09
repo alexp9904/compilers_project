@@ -197,8 +197,8 @@ stmt_notempty :
 | "return"                          { $$ = std::make_unique<Return>(); }
 | "new" '[' expr ']' expr           { $$ = std::make_unique<Mem>($5, $3); }
 | "new" expr                        { $$ = std::make_unique<Mem>($2); }
-| "dispose" '[' ']' expr            { $$ = std::make_unique<Free>($4); }
-| "dispose" expr                    { $$ = std::make_unique<Free>($2); }
+| "dispose" '[' ']' expr            { $$ = std::make_unique<Free>($4, true); }
+| "dispose" expr                    { $$ = std::make_unique<Free>($2, false); }
 ;
 
 expr_list:

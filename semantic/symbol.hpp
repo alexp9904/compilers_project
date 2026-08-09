@@ -1,6 +1,8 @@
 #ifndef __SYMBOL_HPP__
 #define __SYMBOL_HPP__
 
+#include <iostream>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -9,11 +11,11 @@
 
 struct sType {
     enum {INT, CHAR, BOOL, REAL, ARRAY, UARRAY, POINTER} kind;
-    sType *ref;
-    int size;
+    sType *ref = nullptr;
+    int size = 0;
 };
 
-inline void sem_error(const std::string &msg) {
+[[noreturn]] inline void sem_error(const std::string &msg) {
     std::cerr << msg << std::endl;
     std::exit(1);
 }
@@ -33,8 +35,13 @@ inline bool isArray(sType type) {
 inline bool isEqual(sType type1, sType type2) {
     if(type1.kind != type2.kind) { return false; }
 
+
     switch (type1.kind) {
-        case sType::POINTER: case sType::UARRAY: {
+        case sType::POINTER: {
+            if(type1.ref == nullptr || type2.ref == nullptr) { return true; }
+            return isEqual(*type1.ref, *type2.ref);
+        }
+        case sType::UARRAY: {
             return isEqual(*type1.ref, *type2.ref);
         }
         case sType::ARRAY: {
@@ -49,6 +56,10 @@ inline sType makeInt() {
     return sType{sType::INT, nullptr, 0};
 }
 
+inline sType makeChar() {
+    return sType{sType::CHAR, nullptr, 0};
+}
+
 inline sType makeBool() {
     return sType{sType::BOOL, nullptr, 0};
 }
@@ -57,8 +68,8 @@ inline sType makeReal() {
     return sType{sType::REAL, nullptr, 0};
 }
 
-inline sType makePointer(sType to_type) {
-    return sType{sType::POINTER, to_type.ref, 0};
+inline sType makePointer(sType &to_type) {
+    return sType{sType::POINTER, &to_type, 0};
 }
 
 #endif
