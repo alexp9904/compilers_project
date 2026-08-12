@@ -3,11 +3,14 @@
 
 #include <iostream>
 #include <cstdlib>
-#include <map>
 #include <string>
 #include <vector>
+#include <map>
 
-#include "lexer.hpp"
+[[noreturn]] inline void sem_error(const std::string &msg) {
+    std::cerr << msg << std::endl;
+    std::exit(1);
+}
 
 struct sType {
     enum {INT, CHAR, BOOL, REAL, ARRAY, UARRAY, POINTER} kind;
@@ -15,10 +18,74 @@ struct sType {
     int size = 0;
 };
 
-[[noreturn]] inline void sem_error(const std::string &msg) {
-    std::cerr << msg << std::endl;
-    std::exit(1);
-}
+struct SymTabEntry {
+    enum {VAR, FUNC, PROC, LABEL} EntryType;
+    sType type;
+    //later
+    //parameters in proc/func
+};
+
+class Scope {
+    public:
+        Scope() {}
+        Scope(sType type) : isFunction(true), ReturnType(type) {}
+
+        void insert(const std::string &var, SymTabEntry entry) {
+            if(locals.find(var) != locals.end())
+                sem_error("Duplicate declaration of '" + var + "'");
+            locals[var] = entry;
+        }
+
+        SymTabEntry *lookup(const std::string &var) {
+            auto it = locals.find(var);
+            if(it == locals.end()) return nullptr;
+            return &(it->second);
+        }
+
+        sType getReturnType() const { return ReturnType; }
+
+        bool isFunc() const { return isFunction; }
+
+    private:
+        std::map<std::string, SymTabEntry> locals;
+        bool isFunction = false;
+        sType ReturnType;
+};
+
+class SymbolTable {
+    public:
+        void insert(const std::string &var, SymTabEntry entry) {
+            scopes.back().insert(var, entry);
+        }
+
+        SymTabEntry *lookup(const std::string &var) {
+            for(auto s = scopes.rbegin(); s != scopes.rend(); ++s) {
+                SymTabEntry *e = s->lookup(var);
+                if(e != nullptr) return e;
+            }
+            return nullptr;
+        }
+
+        SymTabEntry *lookup_label(const std::string &var) {
+            //check in the same scope - labels only in the same scope
+            return scopes.back().lookup(var);
+        }
+
+        void enter_scope() { scopes.push_back(Scope()); }
+
+        void enter_scope_func(sType type) { scopes.push_back(Scope(type)); }
+
+        void exit_scope() { scopes.pop_back(); }
+
+        bool curr_is_func() { return scopes.back().isFunc(); }
+
+        sType curr_ret_type() { return scopes.back().getReturnType(); }
+
+    private:
+        std::vector<Scope> scopes;
+};
+
+extern SymbolTable st;
 
 inline bool isArithmetic(sType type) { 
     return (type.kind == sType::INT || type.kind == sType::REAL);

@@ -74,6 +74,15 @@ class Id : public Expr {
 
     bool isLval() override { return true; }
 
+    void sem_analyze() override {
+        SymTabEntry *entry = st.lookup(var);
+
+        if(entry == nullptr) { sem_error("Undeclared variable '" + var + "'"); }
+        if(entry->EntryType != SymTabEntry::VAR) { sem_error("'" + var + "' is not a variable"); }
+
+        type = entry->type;
+    }
+
  private:
     std::string var;
 };
@@ -84,6 +93,8 @@ class Id_list : public AST {
     Id_list(std::string v) { id_list.push_back(v); }
 
     void append(std::string v) { id_list.push_back(v); }
+
+    const std::vector<std::string> &getIds() { return id_list; }
 
     void printAST(std::ostream &out) const override {
         bool first = true;
@@ -315,6 +326,7 @@ class UnOp: public Expr {
             }
             default:
                 sem_error("Invalid operator for Unary operation");
+        }
     }
 
  private:
@@ -407,6 +419,8 @@ class BinOp: public Expr {
 
                 sem_error("Invalid variable type, should be boolean");
             }
+            default:
+                sem_error("Invalid binary operation");
         }
     }
 
@@ -470,7 +484,7 @@ class Assign: public Stmt {
 
         //check type match
         switch(expr1_type.kind) {
-            case sType::INT: case sType::CHAR: case sType::BOOL: case sType::UARRAY: case sType::POINTER: {
+            case sType::INT: case sType::CHAR: case sType::BOOL: case sType::ARRAY: {
                 if(!(isEqual(expr1_type, expr2_type))) { sem_error("Invalid assignment between L and R values"); }
                 break;
             }
@@ -478,12 +492,24 @@ class Assign: public Stmt {
                 if(!(isArithmetic(expr2_type))) { sem_error("Invalid assignment between L and R values"); }
                 break;
             }
-            case sType::ARRAY: {
-                if(!(isArray(expr2_type))) { sem_error("Invalid assignment between L and R values"); }
-                break;
+            case sType::POINTER: {
+                if(expr2_type.kind != sType::POINTER) { sem_error("Invalid assignment between L and R values"); }
+
+                //allow if r-val is nil
+                if(expr2_type.ref == nullptr) { break; }
+
+                if(!isEqual(expr1_type, expr2_type)) { sem_error(""); }
+
+                if(expr1_type.ref != nullptr
+                   && expr1_type.ref->kind == sType::UARRAY
+                   && expr2_type.ref->kind == sType::ARRAY
+                   && isEqual(*expr1_type.ref->ref, *expr2_type.ref->ref)) { break; }
+            }
+
+            default:
+                sem_error("Invalid assignment between L and R values");
             }
         }
-    }
 
  private:
     std::unique_ptr<Expr> expr1;
@@ -743,12 +769,12 @@ class Array: public Type {
 
         if(num) {
             var.kind = sType::ARRAY;
-            var.ref  = *array_type;
+            var.ref  = &array_type;
             var.size = num;
         }
         else {
             var.kind = sType::UARRAY;
-            var.ref  = *array_type;
+            var.ref  = &array_type;
             //size init at 0;
         }
 
@@ -790,6 +816,10 @@ class Formal: public AST {
         out << "Formal" << "(" << *id_list << "," << *type;
         if(var_keyword) { out << "," << var_keyword; }
         out << ")";
+    }
+
+    void sem_analyze() override {
+        
     }
 
  private:
@@ -890,6 +920,10 @@ class Local_list: public AST {
         out << ")";
     }
 
+    void sem_analyze() override {
+        for(const auto &l : local_list) { l->sem_analyze(); }
+    }
+
  private:
     std::vector<std::unique_ptr<Local>> local_list;
 };
@@ -914,6 +948,13 @@ class Body: public AST {
 
     void printAST(std::ostream &out) const override {
         out << "Body" << "(" << *local_list << "," << *block << ")";
+    }
+
+    void sem_analyze() override {
+        st.enter_scope();
+        local_list->sem_analyze();
+        block->sem_analyze();
+        st.exit_scope();
     }
 
  private:
@@ -944,6 +985,15 @@ class Label: public Local {
         out << "Label" << "(" << *id_list << ")";
     }
 
+    void sem_analyze() override {
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::LABEL
+
+        for(const auto &id : id_list->getIds()) {
+            st.insert(id, entry);
+        }
+    }
+
  private:
     std::unique_ptr<Id_list> id_list;
 };
@@ -966,6 +1016,20 @@ class Var_list: public AST {
         out << ")";
     }
 
+    void sem_analyze() override {
+        for(const auto &v : var_list) {
+            sType type = v.second->toSType();
+
+            SymTabEntry entry;
+            entry.EntryType = SymTabEntry::VAR;
+            entry.type = type;
+
+            for(const auto &id : v.first->getIds()) {
+                st.insert(id, entry);
+            }
+        }
+    }
+
  private:
     std::vector<std::pair<std::unique_ptr<Id_list>, std::unique_ptr<Type>>> var_list;
 };
@@ -979,6 +1043,10 @@ class VarDec: public Local {
         out << "VarDec" << "(" << *var_list << ")";
     }
 
+    void sem_analyze() override {
+        var_list->sem_analyze();
+    }
+
  private:
     std::unique_ptr<Var_list> var_list;
 };
@@ -990,6 +1058,12 @@ class Program: public AST {
 
     void printAST(std::ostream &out) const override {
         out << "Program" << "(" << var << "," << *body << ")";
+    }
+
+    void sem_analyze() override {
+        st.enter_scope();
+        body->sem_analyze();
+        st.exit_scope();
     }
 
  private:
