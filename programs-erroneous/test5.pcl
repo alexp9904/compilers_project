@@ -1,0 +1,7 @@
+program test5;
+var i : integer;
+    x : real;
+begin
+    i := x
+end.
+

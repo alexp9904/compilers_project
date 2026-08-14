@@ -18,11 +18,16 @@ struct sType {
     int size = 0;
 };
 
+struct Param {
+    sType type;
+    bool by_ref;
+};
+
 struct SymTabEntry {
     enum {VAR, FUNC, PROC, LABEL} EntryType;
     sType type;
-    //later
-    //parameters in proc/func
+    vector<Param> params;
+    defined = false;
 };
 
 class Scope {
@@ -116,6 +121,35 @@ inline bool isEqual(sType type1, sType type2) {
         }
         default:
             return true;
+    }
+}
+
+inline bool isAssignable(sType expr1, sType expr2) {
+    switch(expr1.kind) {
+        case sType::INT: case sType::CHAR: case sType::BOOL: case sType::ARRAY: {
+            return isEqual(expr1, expr2);
+        }
+        case sType::REAL: {
+            return isArithmetic(expr2);
+        }
+        case sType::POINTER: {
+            if(expr2.kind != sType::POINTER) { return false; }
+
+            //allow if r-val is nil
+            if(expr2.ref == nullptr) { return true; }
+
+            if(isEqual(expr1, expr2)) { return true; }
+
+            if(expr1.ref != nullptr
+                && expr1.ref->kind == sType::UARRAY
+                && expr2.ref->kind == sType::ARRAY
+                && isEqual(*expr1.ref->ref, *expr2.ref->ref)) { return true; }
+
+            return false;
+        }
+
+        default:
+            return false;
     }
 }
 

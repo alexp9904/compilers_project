@@ -123,6 +123,12 @@ class Result: public Expr {
 
     bool isLval() override { return true; }
 
+    void sem_analyze() override {
+        if(!st.curr_is_func()) { sem_error("'Result' can only be used inside a function"); }
+
+        type = st.curr_ret_type();
+    }
+
  private:
 };
 
@@ -287,6 +293,7 @@ class Ref: public Expr {
 
     void sem_analyze() override {
         //check l-val and make type.kind pointer and type.ref to expr.kind
+        if(!expr->isLval()) { sem_error("Reference must be of an l-value"); }
 
         expr->sem_analyze();
         ptr_type = expr->getType();
@@ -437,6 +444,8 @@ class Expr_list: public AST {
 
     void append(std::unique_ptr<Expr> e) { expr_list.push_back(std::move(e)); }
 
+    const std::vector<std::unique_ptr<Expr>> &getExprList() { return expr_list; }
+
     void printAST(std::ostream &out) const override {
         bool first = true;
 
@@ -482,34 +491,8 @@ class Assign: public Stmt {
         sType expr1_type = expr1->getType();
         sType expr2_type = expr2->getType();
 
-        //check type match
-        switch(expr1_type.kind) {
-            case sType::INT: case sType::CHAR: case sType::BOOL: case sType::ARRAY: {
-                if(!(isEqual(expr1_type, expr2_type))) { sem_error("Invalid assignment between L and R values"); }
-                break;
-            }
-            case sType::REAL: {
-                if(!(isArithmetic(expr2_type))) { sem_error("Invalid assignment between L and R values"); }
-                break;
-            }
-            case sType::POINTER: {
-                if(expr2_type.kind != sType::POINTER) { sem_error("Invalid assignment between L and R values"); }
-
-                //allow if r-val is nil
-                if(expr2_type.ref == nullptr) { break; }
-
-                if(!isEqual(expr1_type, expr2_type)) { sem_error(""); }
-
-                if(expr1_type.ref != nullptr
-                   && expr1_type.ref->kind == sType::UARRAY
-                   && expr2_type.ref->kind == sType::ARRAY
-                   && isEqual(*expr1_type.ref->ref, *expr2_type.ref->ref)) { break; }
-            }
-
-            default:
-                sem_error("Invalid assignment between L and R values");
-            }
-        }
+        if(!isAssignable(expr1_type, expr2_type)) { sem_error("Invalid assignment"); }
+    }
 
  private:
     std::unique_ptr<Expr> expr1;
@@ -568,6 +551,17 @@ class Label_stmt: public Stmt {
         out << "Label_stmt" << "(" << var << "," << *stmt << ")"; 
     }
 
+    void sem_analyze() override { 
+        SymTabEntry *entry = st.lookup_label(var);
+
+        if(entry == nullptr) { sem_error("Undeclared label '" + var + "'"); }
+        if(entry->EntryType != SymTabEntry::LABEL) { sem_error("Variable '" + var + "' is not a label"); }
+        if(entry->defined) { sem_error("Label '" + var + "' has already been defined"); }
+
+        entry->defined = true;
+        stmt->sem_analyze();
+    }
+
  private:
     std::string var;
     std::unique_ptr<Stmt> stmt;
@@ -580,6 +574,13 @@ class Goto: public Stmt {
 
     void printAST(std::ostream &out) const override {
         out << "Goto" << "(" << var << ")"; 
+    }
+
+    void sem_analyze() override { 
+        SymTabEntry *entry = st.lookup_label(var);
+
+        if(entry == nullptr) { sem_error("Label '" + var + "' is not declared"); }
+        if(entry->EntryType != SymTabEntry::LABEL) { sem_error("Goto destination '" + var + "' is not a label"); }
     }
 
  private:
@@ -608,16 +609,21 @@ class Mem: public Stmt {
     }
 
     void sem_analyze() override {
+        if(!expr1->isLval()) { sem_erro("\'new\' operand must be an l-value"); }
+
         expr1->sem_analyze();
         sType expr1_type = expr1->getType();
 
-        if(expr1_type.kind != sType::POINTER) { sem_error("\"new\" operand must be pointer"); }
+        if(expr1_type.kind != sType::POINTER) { sem_error("'new' operand must be pointer"); }
 
         if(expr2) {
             expr2->sem_analyze();
             sType expr2_type = expr2->getType();
-            if(expr2_type.kind != sType::INT) { sem_error("\"new\" operands size must be integer");  }
-            if(!isArray(*expr1_type.ref)) { sem_error("\"new []\" operand must be pointer to array"); }
+            if(expr2_type.kind != sType::INT) { sem_error("'new' operands size must be integer");  }
+            if(*expr1_type.ref.kind != sType::UARRAY) { sem_error("'new []' operand must be pointer to unsized array"); }
+        }
+        else {
+            if(*expr1_type.ref.kind == sType::UARRAY) { sem_error("'new' operand must be pointer to a complete type"); }
         }
     }
 
@@ -636,15 +642,18 @@ class Free: public Stmt {
     }
 
     void sem_analyze() override {
+        if(!expr->isLval()) { sem_error("'dispose' operand must be an l-value"); }
+
         expr->sem_analyze();
         sType expr_type = expr->getType();
 
-        if(expr_type.kind != sType::POINTER) { sem_error("Type mismatch, should be pointer"); }
+        if(expr_type.kind != sType::POINTER) { sem_error("'dispose' operand must be pointer"); }
 
         if(is_array) {
-            if(!isArray(*expr_type.ref)) {
-                sem_error("Type mismatch should be pointer to array");
-            }
+            if(*expr_type.ref.kind != sType::UARRAY) { sem_error("'dispose []' operand must be pointer to unsized array"); }
+        }
+        else {
+            if(*expr_type.ref.kind == sType::UARRAY) { sem_error("'dispose' operand must be pointer to a complete type"); }
         }
     }
 
@@ -818,8 +827,31 @@ class Formal: public AST {
         out << ")";
     }
 
+    void collectParams(std::vector<Param> &params) {
+        sType t = type->toSType();
+
+        if(!var_keyword && (t.kind == sType::ARRAY || t.kind == sType::UARRAY)) { sem_error("Array parameters must be passed as reference"); }
+
+        Param p;
+        p.type = t;
+        p.by_ref = var_keyword;
+
+        for(const auto &id : id_list) {
+            params.push_back(p);
+        }
+    }
+
     void sem_analyze() override {
-        
+        sType t = type->toSType();
+
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::VAR;
+        entry.type = t;
+        entry.by_ref = var_keyword;
+
+        for(const auto &id : id_list->getIds()) {
+            st.insert(id, entry);
+        }
     }
 
  private:
@@ -847,6 +879,18 @@ class Formal_list: public AST {
         out << ")";
     }
 
+    void collectAllParams(std::vector<Param> &params) {
+        for(const auto &f : formal_list) {
+            f->collectParams(params);
+        }
+    }
+
+    void sem_analyze() override {
+        for(const auto &f : formal_list) {
+            f->sem_analyze();
+        }
+    }
+
  private:
     std::vector<std::unique_ptr<Formal>> formal_list;
 };
@@ -854,6 +898,11 @@ class Formal_list: public AST {
 class Header: public AST {
 
  public:
+     virtual void declareRoutine() = 0;
+
+     virtual void openScope() = 0;
+
+     virtual void declareParams() = 0;
 
  private:
 };
@@ -867,6 +916,23 @@ class Proc: public Header {
         out << "Proc" << "(" << var;
         if(formal_list) { out << "," << *formal_list; }
         out << ")";
+    }
+
+    void declareRoutine() override {
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::PROC;
+
+        if(formal_list) { formal_list->collectAllParams(entry.params); }
+
+        st.insert(var, entry);
+    }
+
+    void openScope() override {
+        st.enter_scope();
+    }
+
+    void declareParams() override {
+        if(formal_list) { formal_list->sem_analyze(); }
     }
 
  private:
@@ -885,6 +951,24 @@ class Func: public Header {
         out << "Func" << "(" << var << "," << *type;
         if(formal_list) { out << "," << *formal_list; }
         out << ")";
+    }
+
+    void declareRoutine() override {
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::FUNC;
+        entry.type = type->toSType();
+
+        if(formal_list) { formal_list->collectAllParams(entry.params); }
+
+        st.insert(var, entry);
+    }
+
+    void openScope() override {
+        st.enter_scope_func(type->toSType());
+    }
+
+    void declareParams() override {
+        if(formal_list) { formal_list->sem_analyze(); }
     }
 
  private:
@@ -937,6 +1021,17 @@ class Forward: public Local {
         out << "Forward" << "(" << *header << ")";
     }
 
+    void declareRoutine() {
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::FUNC;
+        entry.type = type->toSType();
+        entry.defined = false;
+
+        if(formal_list) { formal_list->collectAllParams(entry.params); }
+
+        st.insert(var, entry);
+    }
+
  private:
     std::unique_ptr<Header> header;
 };
@@ -951,10 +1046,8 @@ class Body: public AST {
     }
 
     void sem_analyze() override {
-        st.enter_scope();
-        local_list->sem_analyze();
-        block->sem_analyze();
-        st.exit_scope();
+        if(local_list) { local_list->sem_analyze(); }
+        if(block) { block->sem_analyze(); }
     }
 
  private:
@@ -969,6 +1062,14 @@ class FuncDef: public Local {
 
     void printAST(std::ostream &out) const override {
         out << "FuncDef" << "(" << *header << "," << *body << ")";
+    }
+
+    void sem_analyze() override { 
+        header->declareRoutine();
+        header->openScope();
+        header->declareParams();
+        body->sem_analyze();
+        st.exit_scope();
     }
 
  private:
@@ -987,7 +1088,7 @@ class Label: public Local {
 
     void sem_analyze() override {
         SymTabEntry entry;
-        entry.EntryType = SymTabEntry::LABEL
+        entry.EntryType = SymTabEntry::LABEL;
 
         for(const auto &id : id_list->getIds()) {
             st.insert(id, entry);
@@ -1082,6 +1183,39 @@ class CallExpr: public Expr {
         out<< ")";
     }
 
+    void sem_analyze() override {
+        SymTabEntry *entry = st.lookp(var);
+
+        if(entry == nullptr) { sem_error("Undeclared variable '" + var + "'"); }
+        if(entry->EntryType != SymTabEntry::FUNC) { sem_error("'" + var + "' is not a function"); }
+
+        const auto &args = expr_list->getExprList();
+        size_t num_args = args.size();
+        if(num_args != entry.params.size() { sem_error("Invalid number of arguements passed in function '" + var + "'"); }
+
+        for(int i=0; i<num_args; ++i) {
+            args[i]->sem_analyze();
+
+            sType arg_type = args[i]->getType();
+            sType param_type = entry->param[i].type;
+
+            if(entry->params[i].by_ref) {
+                //l-val check
+                if(!args[i]->isLval()) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' must be an l-value"); }
+                //if types match
+                sType arg_ptr = makePointer(arg_type);
+                sType param_ptr = makePointer(param_type);
+
+                if(!isAssignable(param_ptr, arg_ptr)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+            }
+            else {
+                if(!isAssignable(param_type, arg_type)) { sem_error("Arguement '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+            }
+
+            type = entry->type;
+        }
+    }
+
  private:
     std::string var;
     std::unique_ptr<Expr_list> expr_list;
@@ -1094,6 +1228,37 @@ class CallStmt: public Stmt {
 
     void printAST(std::ostream &out) const override {
         out << *call;
+    }
+
+    void sem_analyze() override {
+        SymTabEntry *entry = st.lookp(var);
+
+        if(entry == nullptr) { sem_error("Undeclared variable '" + var + "'"); }
+        if(entry->EntryType != SymTabEntry::PROC) { sem_error("'" + var + "' is not a procedure"); }
+
+        const auto &args = expr_list->getExprList();
+        size_t num_args = args.size();
+        if(num_args != entry.params.size() { sem_error("Invalid number of arguements passed in procedure '" + var + "'"); }
+
+        for(int i=0; i<num_args; ++i) {
+            args[i]->sem_analyze();
+
+            sType arg_type = args[i]->getType();
+            sType param_type = entry->param[i].type;
+
+            if(entry->params[i].by_ref) {
+                //l-val check
+                if(!args[i]->isLval()) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' must be an l-value"); }
+                //if types match
+                sType arg_ptr = makePointer(arg_type);
+                sType param_ptr = makePointer(param_type);
+
+                if(!isAssignable(param_ptr, arg_ptr)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+            }
+            else {
+                if(!isAssignable(param_type, arg_type)) { sem_error("Arguement '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+            }
+        }
     }
 
  private:
