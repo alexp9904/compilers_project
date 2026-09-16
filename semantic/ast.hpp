@@ -1063,7 +1063,7 @@ class FuncDef: public Local {
         header->openScope();
         header->declareParams();
         body->sem_analyze();
-        st.back().checkDefined();
+        st.checkScope();
         st.exit_scope();
     }
 
@@ -1164,7 +1164,7 @@ class Program: public AST {
         //main scope
         st.enter_scope();
         body->sem_analyze();
-        st.back().checkDefined();
+        st.checkScope();
 
         st.exit_scope();
         st.exit_scope();

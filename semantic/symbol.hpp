@@ -97,6 +97,8 @@ class SymbolTable {
 
         void exit_scope() { scopes.pop_back(); }
 
+        void checkScope() { scopes.back().checkDefined(); }
+
         bool curr_is_func() { return scopes.back().isFunc(); }
 
         sType curr_ret_type() { return scopes.back().getReturnType(); }
