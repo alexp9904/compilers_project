@@ -1,0 +1,11 @@
+program t;
+var y : real;
+
+  function abs(x : real) : real;
+  begin
+    result := x
+  end;
+
+begin
+  y := abs(3.14)
+end.

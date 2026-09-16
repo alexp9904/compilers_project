@@ -26,8 +26,8 @@ struct Param {
 struct SymTabEntry {
     enum {VAR, FUNC, PROC, LABEL} EntryType;
     sType type;
-    vector<Param> params;
-    defined = false;
+    std::vector<Param> params;
+    bool defined = false;
 };
 
 class Scope {
@@ -45,6 +45,21 @@ class Scope {
             auto it = locals.find(var);
             if(it == locals.end()) return nullptr;
             return &(it->second);
+        }
+
+        void checkDefined() {
+            for(auto &it : locals) {
+                SymTabEntry *e = &it.second;
+                if(e->defined == true ) continue;
+
+                if(e->EntryType == SymTabEntry::LABEL && e->defined == false) { 
+                    sem_error("label '" + it.first + "' is not defined"); 
+                }
+
+                if((e->EntryType == SymTabEntry::FUNC || e->EntryType == SymTabEntry::PROC) && e->defined == false)  {
+                    sem_error("forward routine '" + it.first + "' is not defined"); 
+                }
+            }
         }
 
         sType getReturnType() const { return ReturnType; }
@@ -171,6 +186,66 @@ inline sType makeReal() {
 
 inline sType makePointer(sType &to_type) {
     return sType{sType::POINTER, &to_type, 0};
+}
+
+inline void builtin(const std::string &name, bool is_func, const std::vector<Param> &params, sType ret_type) {
+    SymTabEntry entry;
+
+    if(is_func) {
+        entry.EntryType = SymTabEntry::FUNC;
+    }
+    else {
+        entry.EntryType = SymTabEntry::PROC;
+    }
+
+    entry.params = params;
+    entry.defined = true;
+    entry.type = ret_type;
+
+    st.insert(name, entry);
+}
+
+inline void compileBuiltins() {
+
+    static sType int_t  = makeInt();
+    static sType bool_t = makeBool();
+    static sType char_t = makeChar();
+    static sType real_t = makeReal();
+
+    static sType str_t;
+    str_t.kind = sType::UARRAY;
+    str_t.ref = &char_t;
+
+    //I/O
+    builtin("writeInteger", false, { {int_t, false} }, int_t);
+    builtin("writeBoolean", false, { {bool_t, false} }, int_t);
+    builtin("writeChar", false, { {char_t, false} }, int_t);
+    builtin("writeReal", false, { {real_t, false} }, int_t);
+    builtin("writeString", false, { {str_t, true} }, int_t);
+
+    builtin("readInteger", true, {}, int_t);
+    builtin("readBoolean", true, {}, bool_t);
+    builtin("readChar", true, {}, char_t);
+    builtin("readReal", true, {}, real_t);
+    builtin("readString", false, { {int_t, false}, {str_t, true} }, int_t);
+
+    //Math funcs
+    builtin("abs", true, { {int_t, false} }, int_t);
+    builtin("fabs", true, { {real_t, false} }, real_t);
+    builtin("sqrt", true, { {real_t, false} }, real_t);
+    builtin("sin", true, { {real_t, false} }, real_t);
+    builtin("cos", true, { {real_t, false} }, real_t);
+    builtin("tan", true, { {real_t, false} }, real_t);
+    builtin("arctan", true, { {real_t, false} }, real_t);
+    builtin("exp", true, { {real_t, false} }, real_t);
+    builtin("ln", true, { {real_t, false} }, real_t);
+    builtin("pi", true, {}, real_t);
+
+    //conversion funcs
+    builtin("trunc", true, { {real_t, false} }, int_t);
+    builtin("round", true, { {real_t, false} }, int_t);
+    builtin("ord", true, { {char_t, false} }, int_t);
+    builtin("chr", true, { {int_t, false} }, char_t);
 }
 
 #endif

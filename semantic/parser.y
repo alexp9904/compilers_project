@@ -104,7 +104,7 @@ SymbolTable st;
 %%
 
 program :
-  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); std::cout << "AST: " << *$$ << std::endl; $$->sem_analyze(); }
+  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); /* std::cout << "AST: " << *$$ << std::endl; */ $$->sem_analyze(); }
 ;
 
 body :
