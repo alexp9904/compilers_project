@@ -552,7 +552,7 @@ class Label_stmt: public Stmt {
     }
 
     void sem_analyze() override { 
-        SymTabEntry *entry = st.lookup_label(var);
+        SymTabEntry *entry = st.lookup_current(var);
 
         if(entry == nullptr) { sem_error("Undeclared label '" + var + "'"); }
         if(entry->EntryType != SymTabEntry::LABEL) { sem_error("Variable '" + var + "' is not a label"); }
@@ -577,7 +577,7 @@ class Goto: public Stmt {
     }
 
     void sem_analyze() override { 
-        SymTabEntry *entry = st.lookup_label(var);
+        SymTabEntry *entry = st.lookup_current(var);
 
         if(entry == nullptr) { sem_error("Label '" + var + "' is not declared"); }
         if(entry->EntryType != SymTabEntry::LABEL) { sem_error("Goto destination '" + var + "' is not a label"); }
@@ -899,7 +899,7 @@ class Formal_list: public AST {
 class Header: public AST {
 
  public:
-     virtual void declareRoutine() = 0;
+     virtual void declareRoutine(bool isDefined) = 0;
 
      virtual void openScope() = 0;
 
@@ -919,13 +919,34 @@ class Proc: public Header {
         out << ")";
     }
 
-    void declareRoutine() override {
-        SymTabEntry entry;
-        entry.EntryType = SymTabEntry::PROC;
+    void declareRoutine(bool isDefined) override {
+        SymTabEntry *e = st.lookup_current(var);
 
-        if(formal_list) { formal_list->collectAllParams(entry.params); }
+        if(e == nullptr) {
+            //normal procedure
+            SymTabEntry entry;
+            entry.EntryType = SymTabEntry::PROC;
+            entry.defined = isDefined; //forward declaration does not define
 
-        st.insert(var, entry);
+            if(formal_list) { formal_list->collectAllParams(entry.params); }
+
+            st.insert(var, entry);
+        }
+        else if(isDefined && e->EntryType == SymTabEntry::PROC && !e->defined) {
+            //def of forward procedure
+            std::vector<Param> match;
+            if(formal_list) { formal_list->collectAllParams(match); }
+
+            if(match.size() != e->params.size()) { sem_error("Number of arguments in '" + var + "' does not match its forward declaration"); }
+
+            for(size_t i=0; i<match.size(); ++i) {
+                if(!isEqual(match[i].type, e->params[i].type) || match[i].by_ref != e->params[i].by_ref) {
+                    sem_error("Arguments of'" + var + "' do not match its forward declaration");
+                }
+            }
+            e->defined = true;
+        }
+        else sem_error("Duplicate declaration of '" + var + "'");
     }
 
     void openScope() override {
@@ -954,14 +975,38 @@ class Func: public Header {
         out << ")";
     }
 
-    void declareRoutine() override {
-        SymTabEntry entry;
-        entry.EntryType = SymTabEntry::FUNC;
-        entry.type = type->toSType();
+    void declareRoutine(bool isDefined) override {
+        SymTabEntry *e = st.lookup_current(var);
 
-        if(formal_list) { formal_list->collectAllParams(entry.params); }
+        if(e == nullptr) {
+            //normal function
+            SymTabEntry entry;
+            entry.EntryType = SymTabEntry::FUNC;
+            entry.type = type->toSType();
+            entry.defined = isDefined;
 
-        st.insert(var, entry);
+            if(formal_list) { formal_list->collectAllParams(entry.params); }
+
+            st.insert(var, entry);
+        }
+        else if(isDefined && e->EntryType == SymTabEntry::FUNC && !e->defined) {
+            //def of forward function
+            sType ret = type->toSType();
+            if(!isEqual(e->type, ret)) { sem_error("Return type of '" + var + "' does not match its forward declaration"); }
+
+            std::vector<Param> match;
+            if(formal_list) { formal_list->collectAllParams(match); }
+
+            if(match.size() != e->params.size()) { sem_error("Number of arguments in '" + var + "' does not match its forward declaration"); }
+
+            for(int i=0; i<match.size(); ++i) {
+                if(!isEqual(match[i].type, e->params[i].type) || match[i].by_ref != e->params[i].by_ref) {
+                    sem_error("Arguments of'" + var + "' do not match its forward declaration");
+                }
+            }
+            e->defined = true;
+        }
+        else sem_error("Duplicate declaration of '" + var + "'");
     }
 
     void openScope() override {
@@ -1023,7 +1068,7 @@ class Forward: public Local {
     }
 
     void sem_analyze() override {
-        header->declareRoutine();
+        header->declareRoutine(false);
     }
 
  private:
@@ -1058,8 +1103,8 @@ class FuncDef: public Local {
         out << "FuncDef" << "(" << *header << "," << *body << ")";
     }
 
-    void sem_analyze() override { 
-        header->declareRoutine();
+    void sem_analyze() override {
+        header->declareRoutine(true);
         header->openScope();
         header->declareParams();
         body->sem_analyze();
