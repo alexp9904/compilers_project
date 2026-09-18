@@ -231,7 +231,7 @@ inline void compileBuiltins() {
     builtin("readReal", true, {}, real_t);
     builtin("readString", false, { {int_t, false}, {str_t, true} }, int_t);
 
-    //Math funcs
+    //Math functions
     builtin("abs", true, { {int_t, false} }, int_t);
     builtin("fabs", true, { {real_t, false} }, real_t);
     builtin("sqrt", true, { {real_t, false} }, real_t);
@@ -243,7 +243,7 @@ inline void compileBuiltins() {
     builtin("ln", true, { {real_t, false} }, real_t);
     builtin("pi", true, {}, real_t);
 
-    //conversion funcs
+    //conversion functions
     builtin("trunc", true, { {real_t, false} }, int_t);
     builtin("round", true, { {real_t, false} }, int_t);
     builtin("ord", true, { {char_t, false} }, int_t);

@@ -1232,27 +1232,31 @@ class CallExpr: public Expr {
         if(is_func && entry->EntryType != SymTabEntry::FUNC) { sem_error("'" + var + "' is not a function"); }
         if(!is_func && entry->EntryType != SymTabEntry::PROC) { sem_error("'" + var + "' is not a procedure"); }
 
-        const auto &args = expr_list->getExprList();
-        size_t num_args = args.size();
+        size_t num_args = expr_list ? expr_list->getExprList().size() : 0;
+
         if(num_args != entry->params.size()) { sem_error("Invalid number of arguements passed in '" + var + "'"); }
 
-        for(int i=0; i<num_args; ++i) {
-            args[i]->sem_analyze();
+        if(expr_list) {
+            const auto &args = expr_list->getExprList();
 
-            sType arg_type = args[i]->getType();
-            sType param_type = entry->params[i].type;
+            for(size_t i=0; i<num_args; ++i) {
+                args[i]->sem_analyze();
 
-            if(entry->params[i].by_ref) {
-                //l-val check
-                if(!args[i]->isLval()) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' must be an l-value"); }
-                //if types match
-                sType arg_ptr = makePointer(arg_type);
-                sType param_ptr = makePointer(param_type);
+                sType arg_type = args[i]->getType();
+                sType param_type = entry->params[i].type;
 
-                if(!isAssignable(param_ptr, arg_ptr)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
-            }
-            else {
-                if(!isAssignable(param_type, arg_type)) { sem_error("Arguement '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+                if(entry->params[i].by_ref) {
+                    //l-val check
+                    if(!args[i]->isLval()) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' must be an l-value"); }
+                    //if types match
+                    sType arg_ptr = makePointer(arg_type);
+                    sType param_ptr = makePointer(param_type);
+
+                    if(!isAssignable(param_ptr, arg_ptr)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+                }
+                else {
+                    if(!isAssignable(param_type, arg_type)) { sem_error("Arguement '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+                }
             }
         }
         return entry;
