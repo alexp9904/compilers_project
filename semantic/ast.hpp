@@ -56,7 +56,7 @@ class Expr: public AST {
 
     void check_type(sType expected_type, const std::string &msg) {
         sem_analyze();
-        if(!(isEqual(type, expected_type))) { sem_error("type mismatch in " + msg); }
+        if(!(isEqual(type, expected_type))) { sem_error(msg); }
     }
 
  protected:
@@ -124,7 +124,7 @@ class Result: public Expr {
     bool isLval() override { return true; }
 
     void sem_analyze() override {
-        if(!st.curr_is_func()) { sem_error("'Result' can only be used inside a function"); }
+        if(!st.curr_is_func()) { sem_error("'result' can only be used inside a function"); }
 
         type = st.curr_ret_type();
     }
@@ -232,7 +232,7 @@ class Array_elem: public Expr {
         expr1->sem_analyze();
         sType expr1_type = expr1->getType();
 
-        expr2->check_type(makeInt(), "Array Element");
+        expr2->check_type(makeInt(), "Array index must be of type integer");
         if(!isArray(expr1_type)) { sem_error("Type mismatch, must be Array"); }
 
         type = *expr1_type.ref;
@@ -432,8 +432,8 @@ class BinOp: public Expr {
     }
 
  private:
-    OpType op;
     std::unique_ptr<Expr> expr1;
+    OpType op;
     std::unique_ptr<Expr> expr2;
 };
 
@@ -511,7 +511,7 @@ class If: public Stmt {
     }
 
     void sem_analyze() override {
-        expr->check_type(makeBool(), "If-Statement");
+        expr->check_type(makeBool(), "'if' condition must be of type boolean");
 
         stmt1->sem_analyze();
         if(stmt2) { stmt2->sem_analyze(); }
@@ -533,7 +533,7 @@ class While: public Stmt {
     }
 
     void sem_analyze() override {
-        expr->check_type(makeBool(), "While-Statement");
+        expr->check_type(makeBool(), "'while' condition must be of type boolean");
         stmt->sem_analyze();
     }
 
@@ -576,10 +576,16 @@ class Goto: public Stmt {
         out << "Goto" << "(" << var << ")"; 
     }
 
-    void sem_analyze() override { 
+    void sem_analyze() override {
         SymTabEntry *entry = st.lookup_current(var);
 
-        if(entry == nullptr) { sem_error("Label '" + var + "' is not declared"); }
+        if(entry == nullptr) {
+            //check if its the wrong scope for better error msg
+            SymTabEntry *outer = st.lookup(var);
+            if(outer != nullptr && outer->EntryType == SymTabEntry::LABEL) { sem_error("Label '" + var + "' is declared in an outer scope"); }
+
+            sem_error("Label '" + var + "' is not declared");
+        }
         if(entry->EntryType != SymTabEntry::LABEL) { sem_error("Goto destination '" + var + "' is not a label"); }
     }
 
@@ -619,7 +625,7 @@ class Mem: public Stmt {
         if(expr2) {
             expr2->sem_analyze();
             sType expr2_type = expr2->getType();
-            if(expr2_type.kind != sType::INT) { sem_error("'new' operands size must be integer");  }
+            if(expr2_type.kind != sType::INT) { sem_error("'new' operand size must be integer");  }
             if(expr1_type.ref->kind != sType::UARRAY) { sem_error("'new []' operand must be pointer to unsized array"); }
         }
         else {
@@ -836,7 +842,7 @@ class Formal: public AST {
         p.type = t;
         p.by_ref = var_keyword;
 
-        for(const auto &id : id_list->getIds()) {
+        for(size_t i=0; i<id_list->getIds().size(); ++i) {
             params.push_back(p);
         }
     }
@@ -941,7 +947,7 @@ class Proc: public Header {
 
             for(size_t i=0; i<match.size(); ++i) {
                 if(!isEqual(match[i].type, e->params[i].type) || match[i].by_ref != e->params[i].by_ref) {
-                    sem_error("Arguments of'" + var + "' do not match its forward declaration");
+                    sem_error("Arguments of '" + var + "' do not match its forward declaration");
                 }
             }
             e->defined = true;
@@ -999,9 +1005,9 @@ class Func: public Header {
 
             if(match.size() != e->params.size()) { sem_error("Number of arguments in '" + var + "' does not match its forward declaration"); }
 
-            for(int i=0; i<match.size(); ++i) {
+            for(size_t i=0; i<match.size(); ++i) {
                 if(!isEqual(match[i].type, e->params[i].type) || match[i].by_ref != e->params[i].by_ref) {
-                    sem_error("Arguments of'" + var + "' do not match its forward declaration");
+                    sem_error("Arguments of '" + var + "' do not match its forward declaration");
                 }
             }
             e->defined = true;
@@ -1234,7 +1240,7 @@ class CallExpr: public Expr {
 
         size_t num_args = expr_list ? expr_list->getExprList().size() : 0;
 
-        if(num_args != entry->params.size()) { sem_error("Invalid number of arguements passed in '" + var + "'"); }
+        if(num_args != entry->params.size()) { sem_error("Invalid number of arguments passed in '" + var + "'"); }
 
         if(expr_list) {
             const auto &args = expr_list->getExprList();
@@ -1255,7 +1261,7 @@ class CallExpr: public Expr {
                     if(!isAssignable(param_ptr, arg_ptr)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
                 }
                 else {
-                    if(!isAssignable(param_type, arg_type)) { sem_error("Arguement '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
+                    if(!isAssignable(param_type, arg_type)) { sem_error("Argument '" + std::to_string(i+1) + "' of '" + var + "' has incompatible type"); }
                 }
             }
         }

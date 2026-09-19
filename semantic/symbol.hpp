@@ -53,11 +53,11 @@ class Scope {
                 if(e->defined == true ) continue;
 
                 if(e->EntryType == SymTabEntry::LABEL && e->defined == false) {
-                    sem_error("label '" + it.first + "' is not defined");
+                    sem_error("Label '" + it.first + "' is not defined");
                 }
 
                 if((e->EntryType == SymTabEntry::FUNC || e->EntryType == SymTabEntry::PROC) && e->defined == false)  {
-                    sem_error("forward routine '" + it.first + "' is not defined"); 
+                    sem_error("Forward routine '" + it.first + "' is not defined"); 
                 }
             }
         }
