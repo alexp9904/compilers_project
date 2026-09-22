@@ -1,25 +1,28 @@
 .PHONY: clean distclean default
 
-CC=g++
-CFLAGS=-Wall
+LLVM_CONFIG=llvm-config
 
-default: parser
+CXX=g++
+CXXFLAGS=-Wall -g `$(LLVM_CONFIG) --cxxflags` -std=c++17
+LDFLAGS=`$(LLVM_CONFIG) --ldflags --system-libs --libs all`
+
+default: pcl
 
 lexer.cpp: lexer.l
 	flex -s --yylineno -o $@ $^
 
-lexer.o: lexer.cpp lexer.hpp parser.hpp
+lexer.o: lexer.cpp lexer.hpp parser.hpp ast.hpp symbol.hpp
 
 parser.hpp parser.cpp: parser.y
 	bison -dv -o parser.cpp $^
 
-parser.o: parser.cpp lexer.hpp
+parser.o: parser.cpp lexer.hpp ast.hpp symbol.hpp
 
-parser: lexer.o parser.o
-	$(CC) $(CFLAGS) -o $@ $^
+pcl: lexer.o parser.o ast.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:
 	$(RM) lexer.cpp parser.cpp parser.hpp parser.output *.o
 
 distclean: clean
-	$(RM) parser
+	$(RM) pcl

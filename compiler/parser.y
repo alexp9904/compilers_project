@@ -94,7 +94,7 @@ SymbolTable st;
 %type<std::unique_ptr<Stmt_list>>   stmt_list
 %type<std::unique_ptr<Expr>>        expr
 %type<std::unique_ptr<Expr_list>>   expr_list
-%type<std::unique_ptr<Type>>        type
+%type<std::unique_ptr<TypeNode>>    type
 %type<std::unique_ptr<Var_list>>    var_list
 %type<std::unique_ptr<Id_list>>     id_list
 %type<std::unique_ptr<CallExpr>>    call
@@ -104,7 +104,7 @@ SymbolTable st;
 %%
 
 program :
-  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); /* std::cout << "AST: " << *$$ << std::endl; */ $$->sem_analyze(); }
+  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); $$->sem_analyze(); $$->compile_to_LLVM_IR(); }
 ;
 
 body :
@@ -259,7 +259,7 @@ int main() {
     int result = p.parse();
 
     if(result == 0)
-        printf("Successful parsing\n");
+        //printf("Successful parsing\n");
 
     return result;
 }

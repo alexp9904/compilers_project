@@ -60,41 +60,46 @@ class AST {
         // Initialize.
         TheModule = std::make_unique<Module>("minibasic program", TheContext);
         // Set the Target triple.
-        TheModule->setTargetTriple(LLVMGetDefaultTargetTriple());
-        TheFPM = std::make_unique<legacy::FunctionPassManager>(TheModule.get());
-        if (optimize) {
-            TheFPM->add(createPromoteMemoryToRegisterPass());
-            TheFPM->add(createInstructionCombiningPass());
-            TheFPM->add(createReassociatePass());
-            TheFPM->add(createGVNPass());
-            TheFPM->add(createCFGSimplificationPass());
-        }
-        TheFPM->doInitialization();
+        //TheModule->setTargetTriple(LLVMGetDefaultTargetTriple());
+        //TheFPM = std::make_unique<legacy::FunctionPassManager>(TheModule.get());
+        //if (optimize) {
+        //    TheFPM->add(createPromoteMemoryToRegisterPass());
+        //    TheFPM->add(createInstructionCombiningPass());
+        //    TheFPM->add(createReassociatePass());
+        //    TheFPM->add(createGVNPass());
+        //    TheFPM->add(createCFGSimplificationPass());
+        //}
+        //TheFPM->doInitialization();
 
         // Initialize types.
         i1 = IntegerType::get(TheContext, 1);       //boolean
         i8  = IntegerType::get(TheContext, 8);      //char
         i32 = IntegerType::get(TheContext, 32);     //integer
         i64 = IntegerType::get(TheContext, 64);
-        real = Type::getDoubleTy(TheContext);       //real
-        void_type = Type::getDoubleTy(TheContext);  //void
-        ptr_type = PointerType::get(TheContext, 0); //pointer
+        llvm_real = Type::getDoubleTy(TheContext);  //real
+        llvm_void = Type::getVoidTy(TheContext);    //void
+        llvm_pointer = PointerType::get(TheContext, 0); //pointer
+
+        st.enter_scope();
+        compileBuiltins();
 
         // Initialize library functions.
         for(auto &[fname ,entry] : st.getFront().getLocals()) {
             //first scope contains built-in functions
-            llvm::Type *ret;
-            if(entry.EntryType == SymTabEntry::PROC) { ret = &void_type; }
+            Type *ret;
+            if(entry.EntryType == SymTabEntry::PROC) { ret = llvm_void; }
             else { ret = to_LLVM(entry.type); }
 
-            std::vector<llmv::Type*> args;
+            std::vector<Type*> args;
             for(const auto &p : entry.params) {
-                if(p.by_ref) { args.push_back(ptr_type); }
+                if(p.by_ref) { args.push_back(llvm_pointer); }
                 else { args.push_back(to_LLVM(p.type)); }
             }
 
-            FunctionType *ftype = FunctionType::get(to_LLVM(ret, args, false));
+            FunctionType *ftype = FunctionType::get(ret, args, false);
             Function *func = Function::Create(ftype, Function::ExternalLinkage, fname, TheModule.get());
+
+            entry.address = func;
         }
 
         // Define and start the main function.
@@ -119,38 +124,39 @@ class AST {
         }
 
         // Optimize the IR!
-        TheFPM->run(*main);
+        //TheFPM->run(*main);
 
         // Print out the LLVM IR
         TheModule->print(outs(), nullptr);
+
+        st.exit_scope();
     }
 
  protected:
     static LLVMContext TheContext;
     static IRBuilder<> Builder;
     static std::unique_ptr<Module> TheModule;
-    static std::unique_ptr<legacy::FunctionPassManager> TheFPM;
 
-    static Function *TheWriteInteger;
-    static Function *TheWriteString;
+    //static Function *TheWriteInteger;
+    //static Function *TheWriteString;
 
-    static llvm::Type *i1;
-    static llvm::Type *i8;
-    static llvm::Type *i32;
-    static llvm::Type *i64;
-    static llvm::Type *real_type;
-    static llvm::Type *void_type;
-    static llvm::PointerType *ptr_type;
+    static Type *i1;
+    static Type *i8;
+    static Type *i32;
+    static Type *i64;
+    static Type *llvm_real;
+    static Type *llvm_void;
+    static PointerType *llvm_pointer;
 
     static llvm::Type *to_LLVM(const sType &type) {
         switch(type.kind) {
             case sType::INT:      return i32;
             case sType::CHAR:     return i8;
             case sType::BOOL:     return i1;
-            case sType::REAL:     return real_type;
+            case sType::REAL:     return llvm_real;
             case sType::ARRAY:    return ArrayType::get(to_LLVM(*type.ref), type.size);
             case sType::UARRAY:   return ArrayType::get(to_LLVM(*type.ref), 0);
-            case sType::POINTER:  return ptr_type;
+            case sType::POINTER:  return llvm_pointer;
         }
         //UNREACHABLE
         return nullptr;
@@ -169,9 +175,9 @@ class AST {
         return ConstantFP::get(TheContext, APFloat(d));
     }
     static Value *to_real(Value *v) {
-        if(v->getType == real_type) { return v; }
+        if(v->getType() == llvm_real) { return v; }
 
-        return Builder.CreateSIToFP(v, real_type, "conv");
+        return Builder.CreateSIToFP(v, llvm_real, "conv");
     }
 };
 
@@ -192,7 +198,7 @@ class Expr: public AST {
         if(!(isEqual(type, expected_type))) { sem_error(msg); }
     }
 
-    virtual Value* getAddr() { return nullptr; }
+    virtual Value* getAddr() const { return nullptr; }
 
  protected:
     sType type;
@@ -218,12 +224,12 @@ class Id : public Expr {
         type = entry->type;
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         return Builder.CreateLoad(to_LLVM(type), getAddr(), var);
     }
 
-    Value* getAddr() override {
-        //get address from symtabentry field
+    Value* getAddr() const override {
+        return st.lookup(var)->address;
     }
 
  private:
@@ -286,7 +292,7 @@ class ConstInt: public Expr {
 
     void sem_analyze() override { type.kind = sType::INT; }
 
-    Value* LLVM_IR_generate() override { return c32(num); }
+    Value* LLVM_IR_generate() const override { return c32(num); }
 
  private:
     const int num;
@@ -303,7 +309,7 @@ class ConstChar: public Expr {
 
     void sem_analyze() override { type.kind = sType::CHAR; }
 
-    Value* LLVM_IR_generate() override { return c8(const_char); }
+    Value* LLVM_IR_generate() const override { return c8(const_char); }
 
  private:
     const char const_char;
@@ -328,7 +334,9 @@ class ConstString: public Expr {
         type.size = var.length()+1;
     }
 
-    Value* LLVM_IR_generate() override { return Builder.CreateGlobalStringPtr(var, "str"); }
+    Value* LLVM_IR_generate() const override { return Builder.CreateGlobalStringPtr(var, "str"); }
+
+    Value* getAddr() const override { return LLVM_IR_generate(); } // writeString will call an expr-getAddr ?
 
  private:
     std::string var;
@@ -347,7 +355,7 @@ class ConstReal: public Expr {
 
     void sem_analyze() override { type.kind = sType::REAL; }
 
-    Value* LLVM_IR_generate() override { return c_real(real); }
+    Value* LLVM_IR_generate() const override { return c_real(real); }
 
  private:
     const double real;
@@ -364,7 +372,7 @@ class ConstBool: public Expr {
 
     void sem_analyze() override { type.kind = sType::BOOL; }
 
-    Value* LLVM_IR_generate() override { return c1(literal); }
+    Value* LLVM_IR_generate() const override { return c1(literal); }
 
  private:
     const bool literal;
@@ -434,7 +442,7 @@ class Nil: public Expr {
         //ref is already initialized as nullptr
     }
 
-    Value* LLVM_IR_generate() override { return nullptr; }
+    Value* LLVM_IR_generate() const override { return ConstantPointerNull::get(llvm_pointer); }
 };
 
 class Ref: public Expr {
@@ -491,21 +499,22 @@ class UnOp: public Expr {
         }
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         Value *v = expr->LLVM_IR_generate();
-        stype expr_type = expr->getType();
+        sType expr_type = expr->getType();
 
         switch(op) {
             case OpType::PLUS: { return v; }
             case OpType::MINUS: {
-                if(expr_type == sType::REAL) { return Builder.CreateFNeg(v, "negtmp"); }
+                if(expr_type.kind == sType::REAL) { return Builder.CreateFNeg(v, "negtmp"); }
 
                 else { return Builder.CreateNeg(v, "negtmp"); }
             }
             case OpType::NOT: { return Builder.CreateNot(v, "nottmp"); }
             //UNREACHABLE
-            return nullptr;
+            default: break;
         }
+        return nullptr;
     }
 
  private:
@@ -603,13 +612,13 @@ class BinOp: public Expr {
         }
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         Value* l = expr1->LLVM_IR_generate();
         Value* r = expr2->LLVM_IR_generate();
 
         sType expr1_type = expr1->getType();
-        sType expr2_type = expr1->getType();
-        bool both_int = (expr1_type == sType::INT && expr2_type == sType::INT);
+        sType expr2_type = expr2->getType();
+        bool both_int = (expr1_type.kind == sType::INT && expr2_type.kind == sType::INT);
 
         switch(op) {
             case OpType::PLUS: {
@@ -632,13 +641,13 @@ class BinOp: public Expr {
             case OpType::MOD:     { return Builder.CreateSRem(l, r, "modtemp"); }
             case OpType::EQ: {
                 //handle all data types - cannot use to_real on chars, ptrs ...
-                if(expr1_type == sType::REAL || expr2_type == sType::REAL) { return Builder.CreateFCmpOEQ(to_real(l), to_real(r), "eqtemp"); }
+                if(expr1_type.kind == sType::REAL || expr2_type.kind == sType::REAL) { return Builder.CreateFCmpOEQ(to_real(l), to_real(r), "eqtemp"); }
 
                 else { return Builder.CreateICmpEQ(l, r, "eqtmp"); }
             }
             case OpType::NEQ: {
                 //handle all data types - cannot use to_real on chars, ptrs ...
-                if(expr1_type == sType::REAL || expr2_type == sType::REAL) { return Builder.CreateFCmpONE(to_real(l), to_real(r), "neqtemp"); }
+                if(expr1_type.kind == sType::REAL || expr2_type.kind == sType::REAL) { return Builder.CreateFCmpONE(to_real(l), to_real(r), "neqtemp"); }
 
                 else { return Builder.CreateICmpNE(l, r, "neqtmp"); }
             }
@@ -665,8 +674,9 @@ class BinOp: public Expr {
             case OpType::AND: { /*TODO: short-circuit */ return Builder.CreateAnd(l, r, "andtmp"); }
             case OpType::OR:  { /*TODO: short-circuit */ return Builder.CreateOr(l, r, "ortmp"); }
             //UNREACHABLE
-            return nullptr;
+            default: break;
         }
+        return nullptr;
     }
 
  private:
@@ -698,6 +708,11 @@ class Expr_list: public AST {
 
     void sem_analyze() override {
         for(const auto &e : expr_list) { e->sem_analyze(); }
+    }
+
+    Value* LLVM_IR_generate() const override {
+        for(const auto &e : expr_list) { e->LLVM_IR_generate(); }
+        return nullptr;
     }
 
  private:
@@ -732,9 +747,11 @@ class Assign: public Stmt {
         if(!isAssignable(expr1_type, expr2_type)) { sem_error("Invalid assignment"); }
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         Value* addr = expr1->getAddr();
-        Value* *val = expr2->LLVM_IR_generate();
+        Value* val = expr2->LLVM_IR_generate();
+
+        if(expr1->getType().kind == sType::REAL) { val = to_real(val); /* handle x : real <- int */ }
 
         return Builder.CreateStore(val, addr);
     }
@@ -762,6 +779,26 @@ class If: public Stmt {
         if(stmt2) { stmt2->sem_analyze(); }
     }
 
+    Value* LLVM_IR_generate() const override {
+        Value *cond = expr->LLVM_IR_generate();
+
+        Function *TheFunction = Builder.GetInsertBlock()->getParent();
+        BasicBlock *ThenBB  = BasicBlock::Create(TheContext, "then", TheFunction);
+        BasicBlock *ElseBB  = BasicBlock::Create(TheContext, "else", TheFunction);
+        BasicBlock *EndIfBB = BasicBlock::Create(TheContext, "endif", TheFunction);
+
+        Builder.CreateCondBr(cond, ThenBB, ElseBB);
+        Builder.SetInsertPoint(ThenBB);
+        stmt1->LLVM_IR_generate();
+        Builder.CreateBr(EndIfBB);
+        Builder.SetInsertPoint(ElseBB);
+        if (stmt2 != nullptr) stmt2->LLVM_IR_generate();
+        Builder.CreateBr(EndIfBB);
+        Builder.SetInsertPoint(EndIfBB);
+        return nullptr;
+    }
+
+
  private:
     std::unique_ptr<Expr> expr;
     std::unique_ptr<Stmt> stmt1;
@@ -780,6 +817,23 @@ class While: public Stmt {
     void sem_analyze() override {
         expr->check_type(makeBool(), "'while' condition must be of type boolean");
         stmt->sem_analyze();
+    }
+
+    Value* LLVM_IR_generate() const override {
+        Function *TheFunction = Builder.GetInsertBlock()->getParent();
+        BasicBlock *CondBB  = BasicBlock::Create(TheContext, "cond", TheFunction);
+        BasicBlock *WhileBB = BasicBlock::Create(TheContext, "while", TheFunction);
+        BasicBlock *EndWhileBB = BasicBlock::Create(TheContext, "endwhile", TheFunction);
+
+        Builder.CreateBr(CondBB);
+        Builder.SetInsertPoint(CondBB);
+        Value *cond = expr->LLVM_IR_generate();
+        Builder.CreateCondBr(cond, WhileBB, EndWhileBB);
+        Builder.SetInsertPoint(WhileBB);
+        stmt->LLVM_IR_generate();
+        Builder.CreateBr(CondBB);
+        Builder.SetInsertPoint(EndWhile);
+        return nullptr;
     }
 
  private:
@@ -936,8 +990,9 @@ class Stmt_list: public AST {
         for(const auto &s : stmt_list) { s->sem_analyze(); }
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         for(const auto &s : stmt_list) { s->LLVM_IR_generate(); }
+        return nullptr;
     }
 
  private:
@@ -968,18 +1023,19 @@ class Block: public Stmt {
     }
 
     void sem_analyze() override {
-        stmt_list->sem_analyze();
+        if(stmt_list) { stmt_list->sem_analyze(); }
     }
 
-    Value* LLVM_IR_generate() override {
-        stmt_list->LLVM_IR_generate();
+    Value* LLVM_IR_generate() const override {
+        if(stmt_list) { stmt_list->LLVM_IR_generate(); }
+        return nullptr;
     }
 
  private:
     std::unique_ptr<Stmt_list> stmt_list;
 };
 
-class Type: public AST {
+class TypeNode: public AST {
 
  public:
      virtual sType toSType() = 0;
@@ -988,7 +1044,7 @@ class Type: public AST {
      sType var;
 };
 
-class DataType: public Type {
+class DataType: public TypeNode {
 
  public:
     DataType(D_type dt) : type(dt) {}
@@ -1021,10 +1077,10 @@ class DataType: public Type {
     D_type type;
 };
 
-class Array: public Type {
+class Array: public TypeNode {
 
  public:
-    Array(std::unique_ptr<Type> t, int n = {}) : type(std::move(t)), num(n) {}
+    Array(std::unique_ptr<TypeNode> t, int n = {}) : type(std::move(t)), num(n) {}
 
     void printAST(std::ostream &out) const override {
         out << "Array" << "(" << *type;
@@ -1050,15 +1106,15 @@ class Array: public Type {
     }
 
  private:
-    std::unique_ptr<Type> type;
+    std::unique_ptr<TypeNode> type;
     sType array_type;
     int num;
 };
 
-class Pointer: public Type {
+class Pointer: public TypeNode {
 
  public:
-    Pointer(std::unique_ptr<Type> t) : type(std::move(t)) {}
+    Pointer(std::unique_ptr<TypeNode> t) : type(std::move(t)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Pointer" << "(" << *type << ")";
@@ -1071,14 +1127,14 @@ class Pointer: public Type {
     }
 
  private:
-    std::unique_ptr<Type> type;
+    std::unique_ptr<TypeNode> type;
     sType ptr_type;
 };
 
 class Formal: public AST {
 
  public:
-     Formal(bool b, std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) : var_keyword(b), id_list(std::move(id_l)), type(std::move(t)) {}
+     Formal(bool b, std::unique_ptr<Id_list> id_l, std::unique_ptr<TypeNode> t) : var_keyword(b), id_list(std::move(id_l)), type(std::move(t)) {}
 
     void printAST(std::ostream &out) const override {
         out << "Formal" << "(" << *id_list << "," << *type;
@@ -1117,7 +1173,7 @@ class Formal: public AST {
  private:
     bool var_keyword;
     std::unique_ptr<Id_list> id_list;
-    std::unique_ptr<Type> type;
+    std::unique_ptr<TypeNode> type;
 };
 
 class Formal_list: public AST {
@@ -1224,9 +1280,9 @@ class Proc: public Header {
 class Func: public Header {
 
  public:
-    Func(std::string v, std::unique_ptr<Formal_list> f_list, std::unique_ptr<Type> t) : var(v), type(std::move(t)), formal_list(std::move(f_list)) {}
+    Func(std::string v, std::unique_ptr<Formal_list> f_list, std::unique_ptr<TypeNode> t) : var(v), type(std::move(t)), formal_list(std::move(f_list)) {}
 
-    Func(std::string v, std::unique_ptr<Type> t) : var(v), type(std::move(t)), formal_list(nullptr) {}
+    Func(std::string v, std::unique_ptr<TypeNode> t) : var(v), type(std::move(t)), formal_list(nullptr) {}
 
     void printAST(std::ostream &out) const override {
         out << "Func" << "(" << var << "," << *type;
@@ -1278,7 +1334,7 @@ class Func: public Header {
 
  private:
     std::string var;
-    std::unique_ptr<Type> type;
+    std::unique_ptr<TypeNode> type;
     std::unique_ptr<Formal_list> formal_list;
 };
 
@@ -1311,6 +1367,11 @@ class Local_list: public AST {
 
     void sem_analyze() override {
         for(const auto &l : local_list) { l->sem_analyze(); }
+    }
+
+    Value* LLVM_IR_generate() const override {
+        for(const auto &l : local_list) { l->LLVM_IR_generate(); }
+        return nullptr;
     }
 
  private:
@@ -1346,6 +1407,12 @@ class Body: public AST {
     void sem_analyze() override {
         if(local_list) { local_list->sem_analyze(); }
         if(block) { block->sem_analyze(); }
+    }
+
+    Value* LLVM_IR_generate() const override {
+        if(local_list) { local_list->LLVM_IR_generate(); }
+        if(block) { block->LLVM_IR_generate(); }
+        return nullptr;
     }
 
  private:
@@ -1401,9 +1468,9 @@ class Label: public Local {
 class Var_list: public AST {
 
  public:
-    Var_list(std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
+    Var_list(std::unique_ptr<Id_list> id_l, std::unique_ptr<TypeNode> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
 
-    void append(std::unique_ptr<Id_list> id_l, std::unique_ptr<Type> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
+    void append(std::unique_ptr<Id_list> id_l, std::unique_ptr<TypeNode> t) { var_list.emplace_back(std::move(id_l), std::move(t)); }
 
     void printAST(std::ostream &out) const override {
         out << "Var_list" << "(";
@@ -1430,7 +1497,7 @@ class Var_list: public AST {
         }
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         for(const auto &v : var_list) {
             sType type = v.second->toSType();
  
@@ -1439,14 +1506,16 @@ class Var_list: public AST {
             entry.type = type;
 
             for(const auto &id : v.first->getIds()) {
-                entry.addr = Builder.CreateAlloca(to_LLVM(type), nullptr, id); //TODO: add addr field in SymTabEntry
+                entry.address = Builder.CreateAlloca(to_LLVM(type), nullptr, id);
                 st.insert(id, entry);
             }
         }
+
+        return nullptr;
     }
 
  private:
-    std::vector<std::pair<std::unique_ptr<Id_list>, std::unique_ptr<Type>>> var_list;
+    std::vector<std::pair<std::unique_ptr<Id_list>, std::unique_ptr<TypeNode>>> var_list;
 };
 
 class VarDec: public Local {
@@ -1462,8 +1531,9 @@ class VarDec: public Local {
         var_list->sem_analyze();
     }
 
-    Value* LLVM_IR_generate() override {
+    Value* LLVM_IR_generate() const override {
         var_list->LLVM_IR_generate();
+        return nullptr;
     }
 
  private:
@@ -1491,6 +1561,22 @@ class Program: public AST {
 
         st.exit_scope();
         st.exit_scope();
+    }
+
+    Value* LLVM_IR_generate() const override {
+        st.enter_scope();
+
+        FunctionType *ftype = FunctionType::get(llvm_void, {}, false);
+        Function *func = Function::Create(ftype, Function::InternalLinkage, "program_" + var, TheModule.get());
+        BasicBlock *BB = BasicBlock::Create(TheContext, "entry", func);
+        Builder.SetInsertPoint(BB);
+
+        body->LLVM_IR_generate();
+
+        Builder.CreateRetVoid();
+
+        st.exit_scope();
+        return func;
     }
 
  private:
@@ -1540,6 +1626,32 @@ class CallExpr: public Expr {
         return entry;
     }
 
+    Value* LLVM_IR_generate() const override {
+        SymTabEntry *entry = st.lookup(var);
+        Function *func = llvm::cast<Function>(entry->address);
+
+        std::vector<Value*> args;
+        if(expr_list) {
+            const auto &exprs = expr_list->getExprList();
+
+            for(size_t i=0; i<exprs.size(); ++i) {
+                const Param &p = entry->params[i];
+                Value *arg;
+
+                if(p.by_ref) { arg = exprs[i]->getAddr(); }
+                else {
+                    arg = exprs[i]->LLVM_IR_generate();
+                    if(p.type.kind == sType::REAL) { to_real(arg); }
+                }
+                args.push_back(arg);
+            }
+        }
+
+        if(func->getReturnType()->isVoidTy()) { return Builder.CreateCall(func, args); }
+
+        return Builder.CreateCall(func, args, "calltmp");
+    }
+
     void printAST(std::ostream &out) const override {
         out << "CallExpr" << "(" << var;
         if(expr_list) { out << "," << *expr_list; }
@@ -1566,6 +1678,11 @@ class CallStmt: public Stmt {
 
     void sem_analyze() override {
         call->analyzeCall(false);
+    }
+
+    Value* LLVM_IR_generate() const override {
+        call->LLVM_IR_generate();
+        return nullptr;
     }
 
  private:

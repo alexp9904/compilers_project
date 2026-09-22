@@ -1,6 +1,8 @@
 #ifndef __SYMBOL_HPP__
 #define __SYMBOL_HPP__
 
+#include <llvm/IR/Value.h>
+
 #include <iostream>
 #include <cstdlib>
 #include <string>
@@ -28,6 +30,7 @@ struct SymTabEntry {
     sType type;
     std::vector<Param> params;
     bool defined = false;
+    llvm::Value* address = nullptr; //LLVM codegen
 };
 
 class Scope {
@@ -62,7 +65,7 @@ class Scope {
             }
         }
 
-        std::map(std::string, SymTabEntry) &getLocals() { return locals; }
+        std::map<std::string, SymTabEntry> &getLocals() { return locals; }
 
         sType getReturnType() const { return ReturnType; }
 
