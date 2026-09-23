@@ -83,6 +83,12 @@ class AST {
         st.enter_scope();
         compileBuiltins();
 
+        FunctionType *malloc_type = FunctionType::get(llvm_pointer, {i64}, false);
+        Malloc = Function::Create(malloc_type, Function::ExternalLinkage, "malloc", TheModule.get());
+
+        FunctionType *free_type = FunctionType::get(llvm_void, {llvm_pointer}, false);
+        Free = Function::Create(free_type, Function::ExternalLinkage, "free", TheModule.get());
+
         // Initialize library functions.
         for(auto &[fname ,entry] : st.getFront().getLocals()) {
             //first scope contains built-in functions
@@ -137,8 +143,8 @@ class AST {
     static IRBuilder<> Builder;
     static std::unique_ptr<Module> TheModule;
 
-    //static Function *TheWriteInteger;
-    //static Function *TheWriteString;
+    static Function *Malloc;
+    static Function *Free;
 
     static Type *i1;
     static Type *i8;
@@ -399,6 +405,18 @@ class Array_elem: public Expr {
         type = *expr1_type.ref;
     }
 
+    Value* getAddr() const override {
+        Type *array_type = to_LLVM(expr1->getType());
+        Value *addr = expr1->getAddr();
+        Value *offset = expr2->LLVM_IR_generate();
+
+        Builder.CreateGEP(array_type, addr, {c32(0), offset}, "arrtmp");
+    }
+
+    Value* LLVM_IR_generate() const override {
+        return Builder.CreateLoad(to_LLVM(type), getAddr(), "elemtmp");
+    }
+
  private:
     std::unique_ptr<Expr> expr1;
     std::unique_ptr<Expr> expr2;
@@ -422,6 +440,14 @@ class Deref: public Expr {
         if(expr_type.kind != sType::POINTER) { sem_error("Dereference operand must be pointer"); }
         if(expr_type.ref == nullptr) { sem_error("Cannot dereference NIL pointer"); }
         type = *expr_type.ref;
+    }
+
+    Value* getAddr() const override {
+        return expr->LLVM_IR_generate();
+    }
+
+    Value* LLVM_IR_generate() const override {
+        return Builder.CreateLoad(to_LLVM(type), getAddr(), "dereftmp");
     }
 
  private:
@@ -461,6 +487,10 @@ class Ref: public Expr {
         expr->sem_analyze();
         ptr_type = expr->getType();
         type = makePointer(ptr_type);
+    }
+
+    Value* LLVM_IR_generate() const override {
+        return expr->getAddr();
     }
 
  private:
@@ -932,6 +962,27 @@ class Mem: public Stmt {
         }
     }
 
+    Value* LLVM_IR_generate() const override {
+        sType ptr_type = expr->getType();
+        Value *size;
+
+        if(expr2) {
+            llvm::Type *elem = to_LLVM(*ptr_type.ref->ref); // pointer->array->type
+            uint64_t elem_size = TheModule->getDataLayout().getTypeAllocSize(elem).getFixedValue();
+            Value *n = expr2->LLVM_IR_generate();
+            n = Builder.CreateSExt(n, i64, "extend"); // i64 for malloc
+            size = Builder.CreateMul(n, c64(elem_size), "sizetmp");
+        }
+        else {
+            llvm::Type *elem = to_LLVM(*ptr_type.ref);
+            size = c64(TheModule->getDataLayout().getTypeAllocSize(elem).getFixedValue());
+        }
+
+        Value *mem = Builder.CreateCall(Malloc, {size}, "newtmp");
+        Builder.CreateStore(mem, expr1->getAddr());
+        return nullptr;
+    }
+
  private:
     std::unique_ptr<Expr> expr1;
     std::unique_ptr<Expr> expr2;
@@ -960,6 +1011,15 @@ class Free: public Stmt {
         else {
             if(expr_type.ref->kind == sType::UARRAY) { sem_error("'dispose' operand must be pointer to a complete type"); }
         }
+    }
+
+    Value* LLVM_IR_generate() const override {
+        Value *ptr = expr->LLVM_IR_generate();
+
+        Builder.CreateCall(Free, {ptr});
+        Builder.CreateStore(/* nil */, expr->getAddr()); /* TODO: dispose leaves p = nil */
+        return nullptr;
+
     }
 
  private:
@@ -1163,7 +1223,6 @@ class Formal: public AST {
         entry.EntryType = SymTabEntry::VAR;
         entry.type = t;
         entry.defined = true;
-        //entry.by_ref = var_keyword;
 
         for(const auto &id : id_list->getIds()) {
             st.insert(id, entry);
