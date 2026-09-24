@@ -13,3 +13,5 @@ llvm::Type *AST::llvm_real;
 llvm::Type *AST::llvm_void;
 llvm::PointerType *AST::llvm_pointer;
 
+Function *AST::Malloc;
+Function *AST::FreeMem;

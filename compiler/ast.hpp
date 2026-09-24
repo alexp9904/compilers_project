@@ -87,7 +87,7 @@ class AST {
         Malloc = Function::Create(malloc_type, Function::ExternalLinkage, "malloc", TheModule.get());
 
         FunctionType *free_type = FunctionType::get(llvm_void, {llvm_pointer}, false);
-        Free = Function::Create(free_type, Function::ExternalLinkage, "free", TheModule.get());
+        FreeMem = Function::Create(free_type, Function::ExternalLinkage, "free", TheModule.get());
 
         // Initialize library functions.
         for(auto &[fname ,entry] : st.getFront().getLocals()) {
@@ -144,7 +144,7 @@ class AST {
     static std::unique_ptr<Module> TheModule;
 
     static Function *Malloc;
-    static Function *Free;
+    static Function *FreeMem;
 
     static Type *i1;
     static Type *i8;
@@ -168,17 +168,23 @@ class AST {
         return nullptr;
     }
 
+    static ConstantInt *c1(bool b) {
+        return ConstantInt::get(TheContext, APInt(1, b ? 1 : 0, false));
+    }
     static ConstantInt *c8(char c) {
         return ConstantInt::get(TheContext, APInt(8, c, true));
     }
     static ConstantInt *c32(int n) {
         return ConstantInt::get(TheContext, APInt(32, n, true));
     }
-    static ConstantInt *c1(bool b) {
-        return ConstantInt::get(TheContext, APInt(1, b ? 1 : 0, false));
+    static ConstantInt *c64(long n) {
+        return ConstantInt::get(TheContext, APInt(64, n, true));
     }
     static Constant *c_real(double d) {
         return ConstantFP::get(TheContext, APFloat(d));
+    }
+    static Constant *c_nil() {
+        return ConstantPointerNull::get(llvm_pointer);
     }
     static Value *to_real(Value *v) {
         if(v->getType() == llvm_real) { return v; }
@@ -284,6 +290,14 @@ class Result: public Expr {
         type = st.curr_ret_type();
     }
 
+    Value* LLVM_IR_generate() const override {
+        return Builder.CreateLoad(to_LLVM(type), getAddr(), "restmp");
+    }
+
+    Value* getAddr() const override {
+        return st.lookup("result")->address;
+    }
+
  private:
 };
 
@@ -342,7 +356,7 @@ class ConstString: public Expr {
 
     Value* LLVM_IR_generate() const override { return Builder.CreateGlobalStringPtr(var, "str"); }
 
-    Value* getAddr() const override { return LLVM_IR_generate(); } // writeString will call an expr-getAddr ?
+    Value* getAddr() const override { return LLVM_IR_generate(); } //writeString will call an expr-getAddr ?
 
  private:
     std::string var;
@@ -410,7 +424,7 @@ class Array_elem: public Expr {
         Value *addr = expr1->getAddr();
         Value *offset = expr2->LLVM_IR_generate();
 
-        Builder.CreateGEP(array_type, addr, {c32(0), offset}, "arrtmp");
+        return Builder.CreateGEP(array_type, addr, {c32(0), offset}, "arrtmp");
     }
 
     Value* LLVM_IR_generate() const override {
@@ -828,7 +842,6 @@ class If: public Stmt {
         return nullptr;
     }
 
-
  private:
     std::unique_ptr<Expr> expr;
     std::unique_ptr<Stmt> stmt1;
@@ -841,7 +854,7 @@ class While: public Stmt {
      While(std::unique_ptr<Expr> e, std::unique_ptr<Stmt> s) : expr(std::move(e)), stmt(std::move(s)) {}
 
     void printAST(std::ostream &out) const override {
-        out << "While" << "(" << *expr << "," << *stmt << ")"; 
+        out << "While" << "(" << *expr << "," << *stmt << ")";
     }
 
     void sem_analyze() override {
@@ -862,7 +875,7 @@ class While: public Stmt {
         Builder.SetInsertPoint(WhileBB);
         stmt->LLVM_IR_generate();
         Builder.CreateBr(CondBB);
-        Builder.SetInsertPoint(EndWhile);
+        Builder.SetInsertPoint(EndWhileBB);
         return nullptr;
     }
 
@@ -877,10 +890,10 @@ class Label_stmt: public Stmt {
     Label_stmt(std::string c , std::unique_ptr<Stmt> s) : var(c), stmt(std::move(s)) {}
 
     void printAST(std::ostream &out) const override {
-        out << "Label_stmt" << "(" << var << "," << *stmt << ")"; 
+        out << "Label_stmt" << "(" << var << "," << *stmt << ")";
     }
 
-    void sem_analyze() override { 
+    void sem_analyze() override {
         SymTabEntry *entry = st.lookup_current(var);
 
         if(entry == nullptr) { sem_error("Undeclared label '" + var + "'"); }
@@ -902,7 +915,7 @@ class Goto: public Stmt {
     Goto(std::string v) : var(v) {}
 
     void printAST(std::ostream &out) const override {
-        out << "Goto" << "(" << var << ")"; 
+        out << "Goto" << "(" << var << ")";
     }
 
     void sem_analyze() override {
@@ -929,6 +942,23 @@ class Return: public Stmt {
 
     void printAST(std::ostream &out) const override {
         out << "Return";
+    }
+
+    Value* LLVM_IR_generate() const override {
+        //check if current is func -> return Result type
+        //check if current is proc -> return void type
+        if(st.curr_is_func()) {
+            SymTabEntry *entry = st.lookup("result");
+            Value *v = Builder.CreateLoad(to_LLVM(entry->type), entry->address, "restmp");
+            Builder.CreateRet(v);
+        }
+        else { Builder.CreateRetVoid(); }
+        //skip rest BB
+        Function *TheFunction = Builder.GetInsertBlock()->getParent();
+        BasicBlock *AfterBB = BasicBlock::Create(TheContext, "afterret", TheFunction);
+        Builder.SetInsertPoint(AfterBB);
+
+        return nullptr;
     }
 };
 
@@ -963,7 +993,7 @@ class Mem: public Stmt {
     }
 
     Value* LLVM_IR_generate() const override {
-        sType ptr_type = expr->getType();
+        sType ptr_type = expr1->getType();
         Value *size;
 
         if(expr2) {
@@ -1016,8 +1046,8 @@ class Free: public Stmt {
     Value* LLVM_IR_generate() const override {
         Value *ptr = expr->LLVM_IR_generate();
 
-        Builder.CreateCall(Free, {ptr});
-        Builder.CreateStore(/* nil */, expr->getAddr()); /* TODO: dispose leaves p = nil */
+        Builder.CreateCall(FreeMem, {ptr});
+        Builder.CreateStore(c_nil(), expr->getAddr());
         return nullptr;
 
     }
@@ -1229,6 +1259,31 @@ class Formal: public AST {
         }
     }
 
+    void declareParamsLLVM(Function *routine, unsigned &i) {
+        sType t = type->toSType();
+
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::VAR;
+        entry.type = t;
+        entry.defined = true;
+
+        for(const auto &id : id_list->getIds()) {
+            Argument *arg = routine->getArg(i++);
+            Value *addr;
+
+            if(var_keyword) {
+                //by reference - arg is a pointer
+                addr = arg;
+            }
+            else {
+                addr = Builder.CreateAlloca(to_LLVM(t), nullptr, id);
+                Builder.CreateStore(arg, addr);
+            }
+            entry.address = addr;
+            st.insert(id, entry);
+        }
+    }
+
  private:
     bool var_keyword;
     std::unique_ptr<Id_list> id_list;
@@ -1266,6 +1321,12 @@ class Formal_list: public AST {
         }
     }
 
+    void *declareParamsLLVM(Function *routine, unsigned &i) {
+        for(const auto &f : formal_list) {
+            f->declareParamsLLVM(routine, i);
+        }
+    }
+
  private:
     std::vector<std::unique_ptr<Formal>> formal_list;
 };
@@ -1278,6 +1339,12 @@ class Header: public AST {
      virtual void openScope() = 0;
 
      virtual void declareParams() = 0;
+
+     virtual Function* createRoutine() = 0;
+
+     virtual void declareParamsLLVM(Function *routine) = 0;
+
+     virtual void createReturn() = 0;
 
  private:
 };
@@ -1330,6 +1397,29 @@ class Proc: public Header {
     void declareParams() override {
         if(formal_list) { formal_list->sem_analyze(); }
     }
+
+    Function* createRoutine() override {
+        SymTabEntry *entry = st.lookup_current(var);
+
+        std::vector<llvm::Type*> args;
+        for(const Param &p : entry->params) {
+            if(p.by_ref) { args.push_back(llvm_pointer); }
+            else { args.push_back(to_LLVM(p.type)); }
+        }
+
+        FunctionType *ftype = FunctionType::get(llvm_void, args, false);
+        Function *proc = Function::Create(ftype, Function::InternalLinkage, "proc_" + var, TheModule.get());
+
+        entry->address = proc;
+        return proc;
+    }
+
+    void declareParamsLLVM(Function *routine) override {
+        unsigned i = 0;
+        if(formal_list) { formal_list->declareParamsLLVM(routine, i); }
+    }
+
+    void createReturn() override { Builder.CreateRetVoid(); }
 
  private:
     std::string var;
@@ -1389,6 +1479,44 @@ class Func: public Header {
 
     void declareParams() override {
         if(formal_list) { formal_list->sem_analyze(); }
+    }
+
+    Function* createRoutine() override {
+        SymTabEntry *entry = st.lookup_current(var);
+
+        std::vector<llvm::Type*> args;
+        for(const Param &p : entry->params) {
+            if(p.by_ref) { args.push_back(llvm_pointer); }
+            else { args.push_back(to_LLVM(p.type)); }
+        }
+
+        FunctionType *ftype = FunctionType::get(to_LLVM(entry->type), args, false);
+        Function *func = Function::Create(ftype, Function::InternalLinkage, "func_" + var, TheModule.get());
+
+        entry->address = func;
+        return func;
+    }
+
+    void declareParamsLLVM(Function *routine) override {
+        //need alloc for result
+        unsigned i = 0;
+        if(formal_list) { formal_list->declareParamsLLVM(routine, i); }
+
+        sType result = type->toSType();
+
+        SymTabEntry entry;
+        entry.EntryType = SymTabEntry::VAR;
+        entry.type = result;
+        entry.defined = true;
+        entry.address = Builder.CreateAlloca(to_LLVM(result), nullptr, "result");
+
+        st.insert("result", entry);
+    }
+
+    void createReturn() override {
+        SymTabEntry *entry = st.lookup("result");
+        Value *v = Builder.CreateLoad(to_LLVM(type->toSType()), entry->address, "restmp");
+        Builder.CreateRet(v);
     }
 
  private:
@@ -1495,6 +1623,25 @@ class FuncDef: public Local {
         body->sem_analyze();
         st.checkScope();
         st.exit_scope();
+    }
+
+    Value* LLVM_IR_generate() const override {
+        header->declareRoutine(true);
+        Function *routine = header->createRoutine(); //function for child (function or procedure)
+
+        header->openScope();
+
+        auto checkpoint = Builder.saveIP(); //hold a checkpoint
+        BasicBlock *BB = BasicBlock::Create(TheContext, "entry", routine);
+        Builder.SetInsertPoint(BB);
+
+        header->declareParamsLLVM(routine); //declare params
+        body->LLVM_IR_generate();
+        header->createReturn(); //Proc give void Func gives result type
+
+        st.exit_scope();
+        Builder.restoreIP(checkpoint);
+        return nullptr;
     }
 
  private:
