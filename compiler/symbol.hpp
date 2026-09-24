@@ -31,12 +31,15 @@ struct SymTabEntry {
     std::vector<Param> params;
     bool defined = false;
     llvm::Value* address = nullptr; //LLVM codegen
+    int level = 0;
+    llvm::StructType *frame_type = nullptr;
+    unsigned offset = 0;
 };
 
 class Scope {
     public:
-        Scope() {}
-        Scope(sType type) : isFunction(true), ReturnType(type) {}
+        Scope(int level) : nesting_level(level) {}
+        Scope(int level, sType type) : nesting_level(level), isFunction(true), ReturnType(type) {}
 
         void insert(const std::string &var, SymTabEntry entry) {
             if(locals.find(var) != locals.end())
@@ -60,7 +63,7 @@ class Scope {
                 }
 
                 if((e->EntryType == SymTabEntry::FUNC || e->EntryType == SymTabEntry::PROC) && e->defined == false)  {
-                    sem_error("Forward routine '" + it.first + "' is not defined"); 
+                    sem_error("Forward routine '" + it.first + "' is not defined");
                 }
             }
         }
@@ -71,15 +74,24 @@ class Scope {
 
         bool isFunc() const { return isFunction; }
 
+        int getLevel() const { return nesting_level; }
+
+        llvm::Value* getFrame() const { return frame; }
+
+        void setFrame(llvm::Value *f) { frame = f; }
+
     private:
+        int nesting_level;
         std::map<std::string, SymTabEntry> locals;
         bool isFunction = false;
         sType ReturnType;
+        llvm::Value *frame = nullptr;
 };
 
 class SymbolTable {
     public:
         void insert(const std::string &var, SymTabEntry entry) {
+            entry.level = scopes.back().getLevel();
             scopes.back().insert(var, entry);
         }
 
@@ -96,9 +108,15 @@ class SymbolTable {
             return scopes.back().lookup(var);
         }
 
-        void enter_scope() { scopes.push_back(Scope()); }
+        void enter_scope() {
+            int level = scopes.empty() ? 0 : scopes.back().getLevel() + 1;
+            scopes.push_back(Scope(level));
+        }
 
-        void enter_scope_func(sType type) { scopes.push_back(Scope(type)); }
+        void enter_scope_func(sType type) {
+            int level = scopes.empty() ? 0 : scopes.back().getLevel() + 1;
+            scopes.push_back(Scope(level, type));
+        }
 
         void exit_scope() { scopes.pop_back(); }
 
@@ -109,6 +127,12 @@ class SymbolTable {
         sType curr_ret_type() { return scopes.back().getReturnType(); }
 
         Scope &getFront() { return scopes.front(); }
+
+        int curr_level() { return scopes.back().getLevel(); }
+
+        llvm::Value* curr_frame() const { return scopes.back().getFrame(); }
+
+        void set_curr_frame(llvm::Value *f) { scopes.back().setFrame(f); }
 
     private:
         std::vector<Scope> scopes;
