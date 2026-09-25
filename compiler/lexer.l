@@ -17,8 +17,29 @@
 static yy::location loc;
 
 #define YY_USER_ACTION loc.columns(yyleng);
-%}
 
+std::string formatString(const char *c, int len) {
+    std::string formatted;
+    for(int i=1; i<len-1; ++i) {
+        if(c[i] != '\\') { formatted += c[i]; continue; }
+
+        i++;
+        switch(c[i]) {
+            case 'n':  formatted += '\n'; break;
+            case 't':  formatted += '\t'; break;
+            case 'r':  formatted += '\r'; break;
+            case '0':  formatted += '\0'; break;
+            case '\\': formatted += '\\'; break;
+            case '\'': formatted += '\''; break;
+            case '\"': formatted += '\"'; break;
+
+            default: break;
+        }
+    }
+    return formatted;
+}
+
+%}
 
 %x COMMENT
 
@@ -89,13 +110,12 @@ loc.step();
 
 {D}+(\.{D}+((e|E)(\-|\+)?{D}+)?)     { return yy::parser::make_T_r_const(atof(yytext), loc); }
 
-\'([^\\\'\"\n]|\\[ntr0\\\'\"])\'     { return yy::parser::make_T_c_const(yytext[1], loc); }
+\'([^\\\'\"\n]|\\[ntr0\\\'\"])\'     { return yy::parser::make_T_c_const(formatString(yytext, yyleng)[0], loc); }
 
-\"([^\\\'\"\n]|\\[ntr0\\\'\"])*\"    { return yy::parser::make_T_s_const(yytext, loc); }
+\"([^\\\'\"\n]|\\[ntr0\\\'\"])*\"    { return yy::parser::make_T_s_const(formatString(yytext, yyleng), loc); }
 
 .                   { fprintf(stderr, "\033[91mIllegal character %c at line %d\033[0m\n", yytext[0], yylineno); exit(1);}
 
 <<EOF>>             { return yy::parser::make_YYEOF(loc); }
 
 %%
-
