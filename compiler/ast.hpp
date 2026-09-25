@@ -168,34 +168,64 @@ class AST {
         return nullptr;
     }
 
-    static ConstantInt *c1(bool b) {
-        return ConstantInt::get(TheContext, APInt(1, b ? 1 : 0, false));
-    }
-    static ConstantInt *c8(char c) {
-        return ConstantInt::get(TheContext, APInt(8, c, true));
-    }
-    static ConstantInt *c32(int n) {
-        return ConstantInt::get(TheContext, APInt(32, n, true));
-    }
-    static ConstantInt *c64(long n) {
-        return ConstantInt::get(TheContext, APInt(64, n, true));
-    }
-    static Constant *c_real(double d) {
-        return ConstantFP::get(TheContext, APFloat(d));
-    }
-    static Constant *c_nil() {
-        return ConstantPointerNull::get(llvm_pointer);
-    }
+    static ConstantInt *c1(bool b) { return ConstantInt::get(TheContext, APInt(1, b ? 1 : 0, false)); }
+
+    static ConstantInt *c8(char c) { return ConstantInt::get(TheContext, APInt(8, c, true)); }
+
+    static ConstantInt *c32(int n) { return ConstantInt::get(TheContext, APInt(32, n, true)); }
+
+    static ConstantInt *c64(long n) { return ConstantInt::get(TheContext, APInt(64, n, true)); }
+
+    static Constant *c_real(double d) { return ConstantFP::get(TheContext, APFloat(d)); }
+
+    static Constant *c_nil() { return ConstantPointerNull::get(llvm_pointer); }
+
     static Value *to_real(Value *v) {
         if(v->getType() == llvm_real) { return v; }
 
         return Builder.CreateSIToFP(v, llvm_real, "conv");
     }
+
+    static Value* createFrame(std::vector<FrameVar> &vars, StructType* &frame_type) {
+        std::vector<llvm::Type*> fields;
+        fields.push_back(llvm_pointer);
+        for(const auto &v : vars) { fields.push_back(v.by_ref ? llvm_pointer : to_LLVM(v.type)); }
+
+        frame_type = StructType::get(TheContext, fields);
+        Value *frame = Builder.CreateAlloca(frame_type, nullptr, "frame");
+        st.set_curr_frame(frame);
+
+        for(size_t i=0; i<vars.size(); ++i) {
+            SymTabEntry entry;
+            entry.EntryType = SymTabEntry::VAR;
+            entry.type = vars[i].type;
+            entry.defined = true;
+            entry.by_ref = vars[i].by_ref;
+            entry.frame_type = frame_type;
+            entry.offset = i + 1; //first pos is ptr to parent
+            entry.address = Builder.CreateGEP(frame_type, frame, {c32(0), c32(i+1)}, vars[i].name);
+
+            st.insert(vars[i].name, entry);
+        }
+
+        return frame;
+    }
+
     static Value* frameAtLevel(int target) {
         Value *frame = st.curr_frame();
         for (int level = st.curr_level(); level > target; --level)
             frame = Builder.CreateLoad(llvm_pointer, frame, "parent");
         return frame;
+    }
+
+    static Value* addrOf(SymTabEntry *e, const std::string &name) {
+        if(e->frame_type == nullptr) return e->address;
+
+        Value* f = frameAtLevel(e->level);
+        Value* addr = Builder.CreateGEP(e->frame_type, f, {c32(0), c32(e->offset)}, name);
+
+        if(e->by_ref) { addr = Builder.CreateLoad(llvm_pointer, addr, name); }
+        return addr;
     }
 };
 
@@ -246,14 +276,7 @@ class Id : public Expr {
         return Builder.CreateLoad(to_LLVM(type), getAddr(), var);
     }
 
-    Value* getAddr() const override {
-        SymTabEntry *entry = st.lookup(var);
-
-        if (entry->frame_type == nullptr) return entry->address;
-
-        Value *frame = frameAtLevel(entry->level);
-        return Builder.CreateGEP(entry->frame_type, frame, {c32(0), c32(entry->offset)}, var);
-    }
+    Value* getAddr() const override { return addrOf(st.lookup(var), var); }
 
  private:
     std::string var;
@@ -305,9 +328,7 @@ class Result: public Expr {
         return Builder.CreateLoad(to_LLVM(type), getAddr(), "restmp");
     }
 
-    Value* getAddr() const override {
-        return st.lookup("result")->address;
-    }
+    Value* getAddr() const override { return addrOf(st.lookup("result"), "result"); }
 
  private:
 };
@@ -668,6 +689,30 @@ class BinOp: public Expr {
     }
 
     Value* LLVM_IR_generate() const override {
+        if(op == OpType::AND || op == OpType::OR) {
+            Function *TheFunction = Builder.GetInsertBlock()->getParent();
+
+            Value *l = expr1->LLVM_IR_generate();
+
+            BasicBlock *LeftBB = Builder.GetInsertBlock();
+            BasicBlock *RightBB = BasicBlock::Create(TheContext, "right", TheFunction);
+            BasicBlock *MergeBB = BasicBlock::Create(TheContext, "merge", TheFunction);
+
+            if (op == OpType::AND) { Builder.CreateCondBr(l, RightBB, MergeBB); } //(AND) if false skip to MergeBB
+            else { Builder.CreateCondBr(l, MergeBB, RightBB); }                   //(OR) if true skip to MergeBB
+
+            Builder.SetInsertPoint(RightBB);
+            Value *r = expr2->LLVM_IR_generate();
+            BasicBlock *RightEndBB = Builder.GetInsertBlock();
+            Builder.CreateBr(MergeBB);
+
+            Builder.SetInsertPoint(MergeBB);
+            PHINode *phi = Builder.CreatePHI(i1, 2, "tmp");
+            phi->addIncoming(c1(op == OpType::OR), LeftBB);
+            phi->addIncoming(r, RightEndBB);
+            return phi;
+        }
+
         Value* l = expr1->LLVM_IR_generate();
         Value* r = expr2->LLVM_IR_generate();
 
@@ -726,8 +771,6 @@ class BinOp: public Expr {
 
                 else { return Builder.CreateFCmpOGE(to_real(l), to_real(r), "getmp"); }
             }
-            case OpType::AND: { /*TODO: short-circuit */ return Builder.CreateAnd(l, r, "andtmp"); }
-            case OpType::OR:  { /*TODO: short-circuit */ return Builder.CreateOr(l, r, "ortmp"); }
             //UNREACHABLE
             default: break;
         }
@@ -982,7 +1025,7 @@ class Return: public Stmt {
         //check if current is proc -> return void type
         if(st.curr_is_func()) {
             SymTabEntry *entry = st.lookup("result");
-            Value *v = Builder.CreateLoad(to_LLVM(entry->type), entry->address, "restmp");
+            Value *v = Builder.CreateLoad(to_LLVM(entry->type), addrOf(entry, "result"), "restmp");
             Builder.CreateRet(v);
         }
         else { Builder.CreateRetVoid(); }
@@ -1292,28 +1335,9 @@ class Formal: public AST {
         }
     }
 
-    void declareParamsLLVM(Function *routine, unsigned &i) {
-        sType t = type->toSType();
-
-        SymTabEntry entry;
-        entry.EntryType = SymTabEntry::VAR;
-        entry.type = t;
-        entry.defined = true;
-
+    void collectParamsLLVM(std::vector<FrameVar> &vars) {
         for(const auto &id : id_list->getIds()) {
-            Argument *arg = routine->getArg(i++);
-            Value *addr;
-
-            if(var_keyword) {
-                //by reference - arg is a pointer
-                addr = arg;
-            }
-            else {
-                addr = Builder.CreateAlloca(to_LLVM(t), nullptr, id);
-                Builder.CreateStore(arg, addr);
-            }
-            entry.address = addr;
-            st.insert(id, entry);
+            vars.push_back({id, type->toSType(), var_keyword});
         }
     }
 
@@ -1354,9 +1378,9 @@ class Formal_list: public AST {
         }
     }
 
-    void declareParamsLLVM(Function *routine, unsigned &i) {
+    void collectAllParamsLLVM(std::vector<FrameVar> &vars) {
         for(const auto &f : formal_list) {
-            f->declareParamsLLVM(routine, i);
+            f->collectParamsLLVM(vars);
         }
     }
 
@@ -1375,7 +1399,9 @@ class Header: public AST {
 
      virtual Function* createRoutine() = 0;
 
-     virtual void declareParamsLLVM(Function *routine) = 0;
+     virtual void collectFrameVars(std::vector<FrameVar> &vars) = 0;
+
+     virtual void storeParams(Function *routine) = 0;
 
      virtual void createReturn() = 0;
 
@@ -1433,6 +1459,8 @@ class Proc: public Header {
 
     Function* createRoutine() override {
         SymTabEntry *entry = st.lookup_current(var);
+        //prevent double declaration from Forward
+        if(entry->address) { return llvm::cast<Function>(entry->address); }
 
         std::vector<llvm::Type*> args;
         args.push_back(llvm_pointer);
@@ -1448,9 +1476,19 @@ class Proc: public Header {
         return proc;
     }
 
-    void declareParamsLLVM(Function *routine) override {
-        unsigned i = 1;
-        if(formal_list) { formal_list->declareParamsLLVM(routine, i); }
+    void collectFrameVars(std::vector<FrameVar> &vars) override {
+        if(formal_list) { formal_list->collectAllParamsLLVM(vars); }
+    }
+
+    void storeParams(Function *routine) override {
+        std::vector<FrameVar> params;
+        if(formal_list) { formal_list->collectAllParamsLLVM(params); }
+
+        unsigned i = 1; //0 is access link
+        for(const auto &p : params) {
+            SymTabEntry *entry = st.lookup(p.name);
+            Builder.CreateStore(routine->getArg(i++), entry->address);
+        }
     }
 
     void createReturn() override { Builder.CreateRetVoid(); }
@@ -1517,6 +1555,7 @@ class Func: public Header {
 
     Function* createRoutine() override {
         SymTabEntry *entry = st.lookup_current(var);
+        if(entry->address) { return llvm::cast<Function>(entry->address); }
 
         std::vector<llvm::Type*> args;
         args.push_back(llvm_pointer);
@@ -1532,25 +1571,25 @@ class Func: public Header {
         return func;
     }
 
-    void declareParamsLLVM(Function *routine) override {
-        //need alloc for result
-        unsigned i = 1;
-        if(formal_list) { formal_list->declareParamsLLVM(routine, i); }
+    void collectFrameVars(std::vector<FrameVar> &vars) override {
+        if(formal_list) { formal_list->collectAllParamsLLVM(vars); }
+        vars.push_back({"result", type->toSType(), false});
+    }
 
-        sType result = type->toSType();
+    void storeParams(Function *routine) override {
+        std::vector<FrameVar> params;
+        if(formal_list) { formal_list->collectAllParamsLLVM(params); }
 
-        SymTabEntry entry;
-        entry.EntryType = SymTabEntry::VAR;
-        entry.type = result;
-        entry.defined = true;
-        entry.address = Builder.CreateAlloca(to_LLVM(result), nullptr, "result");
-
-        st.insert("result", entry);
+        unsigned i = 1; //0 is access link
+        for(const auto &p : params) {
+            SymTabEntry *entry = st.lookup(p.name);
+            Builder.CreateStore(routine->getArg(i++), entry->address);
+        }
     }
 
     void createReturn() override {
         SymTabEntry *entry = st.lookup("result");
-        Value *v = Builder.CreateLoad(to_LLVM(type->toSType()), entry->address, "restmp");
+        Value *v = Builder.CreateLoad(to_LLVM(type->toSType()), addrOf(entry, "result"), "restmp");
         Builder.CreateRet(v);
     }
 
@@ -1563,7 +1602,7 @@ class Func: public Header {
 class Local: public AST {
 
  public:
-     virtual void collectVars(std::vector<std::pair<std::string, sType>> &vars) {}
+     virtual void collectVars(std::vector<FrameVar> &vars) {}
 
  private:
 };
@@ -1597,7 +1636,7 @@ class Local_list: public AST {
         return nullptr;
     }
 
-    void collectAllVars(std::vector<std::pair<std::string, sType>> &vars) {
+    void collectAllVars(std::vector<FrameVar> &vars) {
         for(const auto &l : local_list) { l->collectVars(vars); }
     }
 
@@ -1616,6 +1655,12 @@ class Forward: public Local {
 
     void sem_analyze() override {
         header->declareRoutine(false);
+    }
+
+    Value* LLVM_IR_generate() const override {
+        header->declareRoutine(false);
+        header->createRoutine();
+        return nullptr;
     }
 
  private:
@@ -1642,7 +1687,7 @@ class Body: public AST {
         return nullptr;
     }
 
-    void collectAllVars(std::vector<std::pair<std::string, sType>> &vars) {
+    void collectAllVars(std::vector<FrameVar> &vars) {
         if(local_list) { local_list->collectAllVars(vars); }
     }
 
@@ -1679,36 +1724,19 @@ class FuncDef: public Local {
         BasicBlock *BB = BasicBlock::Create(TheContext, "entry", routine);
         Builder.SetInsertPoint(BB);
 
-        header->declareParamsLLVM(routine); //declare params
-
-        std::vector<std::pair<std::string, sType>> vars;
+        std::vector<FrameVar> vars;
+        header->collectFrameVars(vars);
         body->collectAllVars(vars);
 
-        std::vector<llvm::Type*> fields;
-        fields.push_back(llvm_pointer);
-        for(const auto &v : vars) fields.push_back(to_LLVM(v.second));
-
-        StructType *frame_type = StructType::get(TheContext, fields);
-        Value *frame = Builder.CreateAlloca(frame_type, nullptr, "frame");
-        st.set_curr_frame(frame);
-
-        for(size_t i=0; i<vars.size(); ++i) {
-            SymTabEntry entry;
-            entry.EntryType = SymTabEntry::VAR;
-            entry.type = vars[i].second;
-            entry.defined = true;
-            entry.frame_type = frame_type;
-            entry.offset = i + 1;
-            entry.address = Builder.CreateGEP(frame_type, frame, {c32(0), c32(i+1)}, vars[i].first);
-
-            st.insert(vars[i].first, entry);
-        }
+        StructType *frame_type;
+        Value* frame = createFrame(vars, frame_type);
 
         Value *link = Builder.CreateGEP(frame_type, frame, {c32(0), c32(0)}, "link");
         Builder.CreateStore(routine->getArg(0), link);
 
+        header->storeParams(routine);
         body->LLVM_IR_generate();
-        header->createReturn(); //Proc give void Func gives result type
+        header->createReturn(); //Proc gives void Func gives result type
 
         st.exit_scope();
         Builder.restoreIP(checkpoint);
@@ -1787,29 +1815,10 @@ class Var_list: public AST {
         }
     }
 
-    Value* LLVM_IR_generate() const override {
-        /*
-         *for(const auto &v : var_list) {
-            sType type = v.second->toSType();
- 
-            SymTabEntry entry;
-            entry.EntryType = SymTabEntry::VAR;
-            entry.type = type;
-
-            for(const auto &id : v.first->getIds()) {
-                entry.address = Builder.CreateAlloca(to_LLVM(type), nullptr, id);
-                st.insert(id, entry);
-            }
-         }
-        */
-
-        return nullptr;
-    }
-
-    void collectVars(std::vector<std::pair<std::string, sType>> &vars) {
+    void collectVars(std::vector<FrameVar> &vars) {
         for(const auto &v : var_list) {
             sType type = v.second->toSType();
-            for(const auto &id : v.first->getIds()) { vars.push_back({id, type}); }
+            for(const auto &id : v.first->getIds()) { vars.push_back({id, type, false}); }
         }
     }
 
@@ -1835,7 +1844,7 @@ class VarDec: public Local {
         return nullptr;
     }
 
-    void collectVars(std::vector<std::pair<std::string, sType>> &vars) override {
+    void collectVars(std::vector<FrameVar> &vars) override {
         if(var_list) { var_list->collectVars(vars); }
     }
 
@@ -1874,28 +1883,11 @@ class Program: public AST {
         BasicBlock *BB = BasicBlock::Create(TheContext, "entry", func);
         Builder.SetInsertPoint(BB);
 
-        std::vector<std::pair<std::string, sType>> vars;
+        std::vector<FrameVar> vars;
         body->collectAllVars(vars);
 
-        std::vector<llvm::Type*> fields;
-        fields.push_back(llvm_pointer);
-        for(const auto &v : vars) fields.push_back(to_LLVM(v.second));
-
-        StructType *frame_type = StructType::get(TheContext, fields);
-        Value *frame = Builder.CreateAlloca(frame_type, nullptr, "frame");
-        st.set_curr_frame(frame);
-
-        for(size_t i=0; i<vars.size(); ++i) {
-            SymTabEntry entry;
-            entry.EntryType = SymTabEntry::VAR;
-            entry.type = vars[i].second;
-            entry.defined = true;
-            entry.frame_type = frame_type;
-            entry.offset = i + 1;
-            entry.address = Builder.CreateGEP(frame_type, frame, {c32(0), c32(i+1)}, vars[i].first);
-
-            st.insert(vars[i].first, entry);
-        }
+        StructType *frame_type;
+        Value *frame = createFrame(vars, frame_type);
 
         Value *link = Builder.CreateGEP(frame_type, frame, {c32(0), c32(0)}, "link");
         Builder.CreateStore(func->getArg(0), link);

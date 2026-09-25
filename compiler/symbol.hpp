@@ -30,10 +30,17 @@ struct SymTabEntry {
     sType type;
     std::vector<Param> params;
     bool defined = false;
-    llvm::Value* address = nullptr; //LLVM codegen
+    bool by_ref = false;
+    llvm::Value* address = nullptr;
     int level = 0;
     llvm::StructType *frame_type = nullptr;
     unsigned offset = 0;
+};
+
+struct FrameVar {
+    std::string name;
+    sType type;
+    bool by_ref;
 };
 
 class Scope {
