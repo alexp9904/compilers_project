@@ -19,6 +19,7 @@
 extern FILE *yyin;
 YY_DECL;
 
+static std::unique_ptr<Program> ast;
 SymbolTable st;
 %}
 
@@ -104,7 +105,7 @@ SymbolTable st;
 %%
 
 program :
-  "program" T_id ';' body '.'       { $$ = std::make_unique<Program>($2, $4); $$->sem_analyze(); $$->compile_to_LLVM_IR(); }
+  "program" T_id ';' body '.'       { ast = std::make_unique<Program>($2, $4); }
 ;
 
 body :
@@ -254,12 +255,72 @@ void yy::parser::error(const location_type &l, const std::string &m)  {
     std::exit(1);
 }
 
-int main() {
+enum Mode {IR, ASM, EXE};
+
+int process(Mode mode, bool optimize, const char *output, const char *filename)  {
+    bool from_file = false;
+    if(filename == nullptr || strcmp(filename, "-") == 0) { yyin = stdin; }
+    else {
+        yyin = fopen(filename, "r");
+        if(yyin == nullptr) {
+            perror(filename);
+            return 1;
+        }
+        from_file = true;
+        yyrestart(yyin);
+    }
+
     yy::parser p;
     int result = p.parse();
+    if(result == 0) {
+        ast->sem_analyze();
+        ast->compile_to_LLVM_IR(optimize);
+        switch(mode) {
+            case IR: ast->printIR(llvm::outs()); break;
+            case ASM: {
+                std::error_code EC;
+                llvm::raw_fd_ostream f("/tmp/pcl_tmp.imm", EC); //create tmp for llc and then rm
+                ast->printIR(f);
+                f.close();
+                system("llc /tmp/pcl_tmp.imm -o -");
+                remove("/tmp/pcl_tmp.imm");
+                break;
+            }
+            case EXE: {
+                std::string name = filename;
+                name = name.substr(0, name.rfind('.')); //remove .pcl
+                std::error_code EC;
+                llvm::raw_fd_ostream f(name + ".imm", EC);
+                AST::printIR(f);
+                f.close();
 
-    if(result == 0)
-        //printf("Successful parsing\n");
-
+                system(("llc " + name + ".imm -o " + name + ".asm").c_str());
+                system(("clang " + name + ".asm -o " + std::string(output) + " -L. -lpcl -lm").c_str());
+                break;
+            }
+        }
+    }
+    if(from_file) fclose(yyin);
     return result;
+}
+
+int main(int argc, char **argv) {
+    Mode mode = EXE;
+    bool optimize = false;
+    const char *output = "a.out";
+    int named_files = 0;
+
+    for (int i=1; i<argc; ++i) {
+    if (argv[i][0] == '-')
+      switch (argv[i][1]) {
+        case 'O': optimize = true; continue;
+        case 'f': mode = ASM; continue;
+        case 'i': mode = IR; continue;
+        case 'o': output = argv[++i]; continue;
+      }
+    ++named_files;
+    int result = process(mode, optimize, output, argv[i]);
+    if (result != 0) return result;
+  }
+  if (named_files == 0) process(mode, optimize, output, nullptr);
 }

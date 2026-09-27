@@ -2,15 +2,14 @@
 #define __AST_HPP__
 
 #include <llvm/Pass.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Value.h>
 #include <llvm/IR/Verifier.h>
-#include <llvm/Transforms/InstCombine/InstCombine.h>
-#include <llvm/Transforms/Scalar.h>
-#include <llvm/Transforms/Scalar/GVN.h>
-#include <llvm/Transforms/Utils.h>
 #include "llvm-c/TargetMachine.h"
 
 #include <iostream>
@@ -56,20 +55,11 @@ class AST {
     virtual void sem_analyze() {}
     virtual Value* LLVM_IR_generate() const { return nullptr; }
 
-    void compile_to_LLVM_IR(bool optimize = true) {
+    void compile_to_LLVM_IR(bool optimize) {
         // Initialize.
         TheModule = std::make_unique<Module>("PCL program", TheContext);
         // Set the Target triple.
         //TheModule->setTargetTriple(LLVMGetDefaultTargetTriple());
-        //TheFPM = std::make_unique<legacy::FunctionPassManager>(TheModule.get());
-        //if (optimize) {
-        //    TheFPM->add(createPromoteMemoryToRegisterPass());
-        //    TheFPM->add(createInstructionCombiningPass());
-        //    TheFPM->add(createReassociatePass());
-        //    TheFPM->add(createGVNPass());
-        //    TheFPM->add(createCFGSimplificationPass());
-        //}
-        //TheFPM->doInitialization();
 
         // Initialize types.
         i1 = IntegerType::get(TheContext, 1);       //boolean
@@ -103,7 +93,7 @@ class AST {
             }
 
             FunctionType *ftype = FunctionType::get(ret, args, false);
-            Function *func = Function::Create(ftype, Function::ExternalLinkage, fname, TheModule.get());
+            Function *func = Function::Create(ftype, Function::ExternalLinkage, "_" + fname, TheModule.get());
 
             entry.address = func;
         }
@@ -113,7 +103,7 @@ class AST {
 
         FunctionType *main_type = FunctionType::get(i32, {}, false);
         Function *main = Function::Create(main_type, Function::ExternalLinkage, "main", TheModule.get());
-        BasicBlock *BB = BasicBlock::Create(TheContext, "entry", main); 
+        BasicBlock *BB = BasicBlock::Create(TheContext, "entry", main);
         Builder.SetInsertPoint(BB);
         Builder.CreateCall(prog, {ConstantPointerNull::get(llvm_pointer)});
 
@@ -129,14 +119,27 @@ class AST {
             std::exit(1);
         }
 
-        // Optimize the IR!
-        //TheFPM->run(*main);
+        if(optimize) {
+            LoopAnalysisManager LAM;
+            FunctionAnalysisManager FAM;
+            CGSCCAnalysisManager CGAM;
+            ModuleAnalysisManager MAM;
 
-        // Print out the LLVM IR
-        TheModule->print(outs(), nullptr);
+            PassBuilder PB;
+            PB.registerModuleAnalyses(MAM);
+            PB.registerCGSCCAnalyses(CGAM);
+            PB.registerFunctionAnalyses(FAM);
+            PB.registerLoopAnalyses(LAM);
+            PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+
+            ModulePassManager MPM = PB.buildPerModuleDefaultPipeline(OptimizationLevel::O2);
+            MPM.run(*TheModule, MAM);
+        }
 
         st.exit_scope();
     }
+
+    static void printIR(llvm::raw_ostream &out) { TheModule->print(out, nullptr); }
 
  protected:
     static LLVMContext TheContext;
