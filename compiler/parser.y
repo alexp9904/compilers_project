@@ -14,6 +14,8 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <unistd.h>
+#include <libgen.h>
 #include "lexer.hpp"
 
 extern FILE *yyin;
@@ -255,6 +257,14 @@ void yy::parser::error(const location_type &l, const std::string &m)  {
     std::exit(1);
 }
 
+static std::string exe_dir() { //handle linking from different dir
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if(n <= 0) return "."; //non linux
+    buf[n] = '\0';
+    return std::string(dirname(buf));
+}
+
 enum Mode {IR, ASM, EXE};
 
 int process(Mode mode, bool optimize, const char *output, const char *filename)  {
@@ -295,7 +305,7 @@ int process(Mode mode, bool optimize, const char *output, const char *filename) 
                 f.close();
 
                 system(("llc -relocation-model=pic " + name + ".imm -o " + name + ".asm").c_str());
-                system(("clang " + name + ".asm -o " + std::string(output) + " -L. -lpcl -lm").c_str());
+                system(("clang " + name + ".asm -o " + std::string(output) + " -L" + exe_dir() + " -lpcl -lm").c_str());
                 break;
             }
         }
