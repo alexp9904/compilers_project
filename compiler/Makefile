@@ -9,8 +9,8 @@ LDFLAGS=`$(LLVM_CONFIG) --ldflags --system-libs --libs all`
 
 default: pcl libpcl.a
 
-lexer.cpp: lexer.l
-	flex -s --yylineno -o $@ $^
+lexer.cpp lexer.hpp: lexer.l
+	flex $<
 
 lexer.o: lexer.cpp lexer.hpp parser.hpp ast.hpp symbol.hpp
 
@@ -29,7 +29,7 @@ pcl: lexer.o parser.o ast.o
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:
-	$(RM) lexer.cpp parser.cpp parser.hpp parser.output location.hpp *.o
+	$(RM) lexer.cpp lexer.hpp parser.cpp parser.hpp parser.output location.hpp *.o
 
 distclean: clean
 	$(RM) pcl
