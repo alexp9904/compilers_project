@@ -5,3 +5,17 @@ parser.tab.*
 location.hh
 position.hh
 stack.hh
+
+pcl
+a.out
+*.o
+*.a
+
+lexer.cpp
+parser.cpp
+parser.hpp
+location.hpp
+
+*.imm
+*.asm
+*.ll
