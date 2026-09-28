@@ -294,7 +294,7 @@ int process(Mode mode, bool optimize, const char *output, const char *filename) 
                 AST::printIR(f);
                 f.close();
 
-                system(("llc " + name + ".imm -o " + name + ".asm").c_str());
+                system(("llc -relocation-model=pic " + name + ".imm -o " + name + ".asm").c_str());
                 system(("clang " + name + ".asm -o " + std::string(output) + " -L. -lpcl -lm").c_str());
                 break;
             }
