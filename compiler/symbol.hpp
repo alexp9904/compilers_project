@@ -9,8 +9,8 @@
 #include <vector>
 #include <map>
 
-[[noreturn]] inline void sem_error(const std::string &msg) {
-    std::cerr << msg << std::endl;
+[[noreturn]] inline void sem_error(const std::string &msg) { 
+    std::cerr << "\033[91m" << msg << "\033[0m" << std::endl;
     std::exit(1);
 }
 

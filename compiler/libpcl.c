@@ -1,13 +1,21 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 #include <math.h>
 
 void _writeInteger(int n)            { printf("%d", n); }
 void _writeBoolean(bool b)           { printf("%s", b ? "true" : "false"); }
 void _writeChar(char c)              { printf("%c", c); }
-void _writeReal(double d)            { printf("%g", d); }
+
+void _writeReal(double d) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%g", d);
+    if (!strchr(buf, '.') && !strchr(buf, 'e')) { strcat(buf, ".0"); }
+    printf("%s", buf);
+}
+
 void _writeString(const char *s)     { printf("%s", s); }
 
 int    _readInteger(void)            { int n; scanf("%d", &n); return n; }
@@ -18,8 +26,11 @@ double _readReal(void)               { double d; scanf("%lf", &d); return d; }
 void _readString(int size, char *s) {
     int i = 0;
     int c;
-    while (i < size - 1 && (c = getchar()) != EOF && c != '\n') //handle file input
-        s[i++] = (char) c;
+
+    c = getchar();
+    if (c != '\n' && c != EOF) ungetc(c, stdin); //handles trailing '\n' from readInt etc
+
+    while (i < size - 1 && (c = getchar()) != EOF && c != '\n') { s[i++] = (char)c; }
     s[i] = '\0';
 }
 
