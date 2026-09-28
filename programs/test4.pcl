@@ -1,9 +1,0 @@
-program test4;
-var a, b, c : integer;
-    d : real;
-begin
-    a := 1;
-    b := 2;
-    c := a + b;
-    d := c
-end.

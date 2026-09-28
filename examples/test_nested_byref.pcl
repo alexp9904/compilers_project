@@ -1,0 +1,24 @@
+program nested_byref;
+
+var a : array [5] of integer;
+    i : integer;
+
+procedure fill(var arr : array of integer; n : integer);
+  var k : integer;
+
+  procedure setone(idx : integer);
+  begin
+    arr[idx] := idx * 100
+  end;
+
+begin
+  k := 0;
+  while k < n do begin setone(k); k := k + 1 end
+end;
+
+begin
+  fill(a, 5);
+  i := 0;
+  while i < 5 do begin writeInteger(a[i]); writeString(" "); i := i + 1 end;
+  writeString("\n")
+end.

@@ -1,0 +1,13 @@
+program escapes;
+var c : char;
+begin
+  writeChar('a');
+  writeChar('\n');
+  writeChar('\t');
+  writeChar('b');
+  writeChar('\n');
+  c := chr(65);
+  writeChar(c);
+  writeInteger(ord('A'));
+  writeString("\n")
+end.

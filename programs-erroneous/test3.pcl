@@ -1,6 +1,0 @@
-program test3;
-var x : integer;
-    x : real;
-begin
-    x := 5
-end.

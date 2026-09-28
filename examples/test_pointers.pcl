@@ -1,0 +1,29 @@
+program pointers;
+
+var p  : ^integer;
+    pp : ^^integer;
+    a  : array [5] of integer;
+    q  : ^integer;
+    i  : integer;
+
+begin
+  new p;
+  p^ := 42;
+  writeInteger(p^); writeString("\n");
+  dispose p;
+
+  i := 0;
+  while i < 5 do begin a[i] := i * 10; i := i + 1 end;
+  q := @a[2];
+  writeInteger(q^); writeString("\n");
+  q^ := 99;
+  writeInteger(a[2]); writeString("\n");
+
+  new p;
+  p^ := 7;
+  pp := @p;
+  writeInteger(pp^^); writeString("\n");
+  pp^^ := 8;
+  writeInteger(p^); writeString("\n");
+  dispose p
+end.
