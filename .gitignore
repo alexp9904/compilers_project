@@ -12,6 +12,7 @@ a.out
 *.a
 
 lexer.cpp
+lexer.hpp
 parser.cpp
 parser.hpp
 location.hpp
