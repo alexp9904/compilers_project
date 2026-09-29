@@ -12,8 +12,8 @@ void _writeChar(char c)              { printf("%c", c); }
 void _writeReal(double d) {
     char buf[64];
     snprintf(buf, sizeof(buf), "%g", d);
-    if (!strchr(buf, '.') && !strchr(buf, 'e')) { strcat(buf, ".0"); }
-    printf("%s", buf);
+    if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'i') && !strchr(buf, 'n')) { strcat(buf, ".0"); }
+    printf("%s", buf); //also handle inf and nan
 }
 
 void _writeString(const char *s)     { printf("%s", s); }
