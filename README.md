@@ -2,6 +2,8 @@
 
 A compiler for PCL, a small Pascal-like language, written for the [Compilers course](https://github.com/kostis/ntua_compilers) at NTUA (2025–26).
 
+Αλέξιος Παναγιωταράκος 03122200
+
 ## Features
 
 - Full PCL language: integers, reals, booleans, chars, arrays (fixed and open),
